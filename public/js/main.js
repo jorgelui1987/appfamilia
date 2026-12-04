@@ -146,6 +146,13 @@ App.main = (function () {
       $$('.church-name').forEach((el) => { el.textContent = cfg.churchName; });
     } catch (e) { /* se usa el nombre por defecto */ }
 
+    try { await App.api.get('/api/health'); }
+    catch (e) {
+      showAuth();
+      $('#auth-error').textContent = 'El servidor no puede conectarse a la base de datos. Intenta en unos minutos o avisa al administrador.';
+      return;
+    }
+
     if (!App.api.token()) return showAuth();
     try {
       const r = await App.api.get('/api/me');

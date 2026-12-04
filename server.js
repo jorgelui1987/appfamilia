@@ -11,6 +11,8 @@ const db = require('./db');
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
 const CHURCH_NAME = process.env.CHURCH_NAME || 'Mi Iglesia';
+let dbReady = false;
+let dbError = 'Conectando...';
 
 app.disable('x-powered-by');
 app.use(express.json({ limit: '8mb' }));
@@ -123,10 +125,16 @@ function registerFailure(ip) {
 
 app.get('/api/config', (req, res) => res.json({ churchName: CHURCH_NAME }));
 
-app.get('/api/health', h(async (req, res) => {
-  await db.query('SELECT 1');
-  res.json({ ok: true });
-}));
+app.get('/api/health', (req, res) => {
+  if (dbReady) return res.json({ ok: true, db: 'up' });
+  res.status(503).json({ ok: false, db: 'down', error: dbError, connection: db.describe() });
+});
+
+// Mientras la base de datos no responde, la API avisa en vez de caerse.
+app.use('/api', (req, res, next) => {
+  if (dbReady) return next();
+  res.status(503).json({ error: 'El servidor no puede conectarse a la base de datos. Revisa /api/health. Detalle: ' + dbError });
+});
 
 app.post('/api/auth/register', h(async (req, res) => {
   const b = req.body || {};
@@ -694,10 +702,22 @@ async function initDb() {
   }
 }
 
-initDb().then(() => {
-  app.listen(PORT, '0.0.0.0', () => console.log(CHURCH_NAME + ' lista en http://localhost:' + PORT));
-}, (e) => {
-  console.error('No se pudo iniciar la base de datos:', e.message);
-  console.error('Revisa que MySQL este encendido y los datos de conexion en .env');
-  process.exit(1);
+// El servidor arranca siempre (asi el proxy no da "Bad Gateway")
+// y reintenta la base de datos cada 10 segundos hasta que responda.
+async function connectDb() {
+  try {
+    await initDb();
+    dbReady = true;
+    dbError = '';
+    console.log('Base de datos lista (' + db.describe() + ')');
+  } catch (e) {
+    dbError = (e.code ? e.code + ': ' : '') + (e.message || String(e));
+    console.error('Base de datos no disponible (' + db.describe() + '): ' + dbError + ' — reintento en 10 s');
+    setTimeout(connectDb, 10000);
+  }
+}
+
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(CHURCH_NAME + ' escuchando en el puerto ' + PORT);
+  connectDb();
 });
