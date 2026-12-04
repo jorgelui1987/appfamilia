@@ -1,0 +1,94 @@
+/* Mi Iglesia — estilos propios (Tailwind cubre el resto) */
+:root { --blue: #172554; --gold: #fbbf24; }
+
+html { -webkit-tap-highlight-color: transparent; }
+body { min-height: 100dvh; }
+:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+
+.card { background: #fff; border: 1px solid #e2e8f0; border-radius: 1rem; box-shadow: 0 1px 2px rgb(15 23 42 / .05); }
+
+.field {
+  width: 100%; padding: .6rem .8rem; border: 1px solid #cbd5e1; border-radius: .75rem;
+  background: #fff; font-size: .875rem; color: #0f172a;
+}
+.field:focus { outline: none; border-color: #1e3a8a; box-shadow: 0 0 0 3px rgb(30 58 138 / .15); }
+textarea.field { resize: vertical; }
+.field-label { display: block; font-size: .75rem; font-weight: 700; color: #475569; margin-bottom: .25rem; }
+
+.btn-primary, .btn-gold, .btn-ghost {
+  display: inline-flex; align-items: center; justify-content: center; gap: .25rem;
+  font-weight: 700; font-size: .875rem; border-radius: .75rem; padding: .6rem 1rem;
+  transition: transform .1s, background-color .15s;
+}
+.btn-primary { background: #1e3a8a; color: #fff; }
+.btn-primary:hover { background: #172554; }
+.btn-gold { background: var(--gold); color: var(--blue); }
+.btn-gold:hover { background: #f59e0b; }
+.btn-ghost { color: #475569; }
+.btn-ghost:hover { background: #f1f5f9; }
+.btn-primary:active, .btn-gold:active { transform: scale(.97); }
+button:disabled { opacity: .6; cursor: not-allowed; }
+
+.auth-tab { color: #64748b; }
+.auth-tab.active { background: #fff; color: var(--blue); box-shadow: 0 1px 3px rgb(0 0 0 / .1); }
+
+.nav-btn {
+  display: inline-flex; align-items: center; gap: .4rem; padding: .5rem .8rem; border-radius: .75rem;
+  font-size: .85rem; font-weight: 600; color: #bfdbfe;
+}
+.nav-btn:hover { background: rgb(255 255 255 / .08); }
+.nav-btn.active { background: var(--gold); color: var(--blue); }
+
+.mob-btn {
+  display: flex; flex-direction: column; align-items: center; gap: .15rem;
+  padding: .55rem 0 .45rem; font-size: .62rem; font-weight: 700;
+}
+.mob-btn i { font-size: 1.1rem; }
+.mob-btn.active { color: var(--gold); }
+
+.badge {
+  position: absolute; top: .1rem; right: .2rem; min-width: 1.1rem; height: 1.1rem; padding: 0 .3rem;
+  border-radius: 999px; background: #ef4444; color: #fff; font-size: .65rem; font-weight: 800;
+  line-height: 1.1rem; text-align: center;
+}
+.mob-btn .badge { right: calc(50% - 1.4rem); }
+
+.chip {
+  display: inline-flex; align-items: center; gap: .35rem; white-space: nowrap;
+  padding: .4rem .9rem; border-radius: 999px; font-size: .8rem; font-weight: 700;
+  background: #fff; color: #475569; border: 1px solid #e2e8f0;
+}
+.chip-active { background: #1e3a8a; color: #fff; border-color: #1e3a8a; }
+
+.kind-pill {
+  display: flex; flex-direction: column; align-items: center; gap: .3rem; cursor: pointer;
+  padding: .7rem .5rem; border-radius: .9rem; border: 2px solid #e2e8f0; font-size: .8rem; font-weight: 700; color: #64748b;
+}
+.kind-opt input:checked + .kind-pill { border-color: #1e3a8a; background: #eff6ff; color: #1e3a8a; }
+.kind-opt input:focus-visible + .kind-pill { outline: 3px solid var(--gold); }
+
+.avatar { border-radius: 999px; object-fit: cover; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-weight: 800; }
+
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+#modal.flex, #lightbox.flex { animation: fade .15s ease; }
+#modal-box { animation: up .2s ease; }
+@keyframes fade { from { opacity: 0; } }
+@keyframes up { from { transform: translateY(20px); opacity: 0; } }
+
+.toast { pointer-events: auto; animation: up .2s ease; }
+
+.msg-bubble { max-width: min(80%, 32rem); word-wrap: break-word; white-space: pre-wrap; }
+
+.verse-text { font-family: 'Lora', serif; font-style: italic; }
+
+.prayed { animation: pop .35s ease; }
+@keyframes pop { 50% { transform: scale(1.15); } }
+
+.skeleton { background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%); background-size: 200% 100%; animation: shimmer 1.2s infinite; border-radius: 1rem; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}

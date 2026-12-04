@@ -1,503 +1,620 @@
 'use strict';
-try { require('dotenv').config(); } catch (e) { /* dotenv opcional en Dokploy */ }
+try { require('dotenv').config(); } catch (e) { /* opcional */ }
+
 const express = require('express');
-const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
+const db = require('./db');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
-const HOST = '0.0.0.0';
+const CHURCH_NAME = process.env.CHURCH_NAME || 'Mi Iglesia';
 
-app.use(cors());
-app.use(express.json({ limit: '100mb' }));
-app.use(express.urlencoded({ limit: '100mb', extended: true }));
-
-let db = null;
-function getDb() {
-  if (!db) db = require('./db');
-  return db;
-}
-
-function esc(s, max) {
-  return String(s == null ? '' : s).slice(0, max || 2000);
-}
-function escUrl(s) {
-  return String(s == null ? '' : s);
-}
-
-async function initDb() {
-  const d = getDb();
-  const schema = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
-  // Ejecuta cada sentencia por separado: si una falla (ej. tabla ya existe
-  // sin la columna), las demas igual se aplican y el error queda en el log.
-  const statements = schema.split(/;\s*\n/).map((s) => s.trim()).filter(Boolean);
-  for (const st of statements) {
-    try {
-      await d.query(st);
-    } catch (e) {
-      console.error('Schema stmt fallo (sigue):', e.message);
-    }
-  }
-  const u = await d.query('SELECT COUNT(*)::int AS n FROM users');
-  if (u.rows[0].n === 0) {
-    await d.query(
-      "INSERT INTO users (name, role, family, avatar) VALUES " +
-      "('Carlos Castro','Papa','Familia Castro','https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80')," +
-      "('Maria Perez','Tia','Familia Perez','https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=150&q=80')"
-    );
-  }
-  const c = await d.query('SELECT COUNT(*)::int AS n FROM channels');
-  if (c.rows[0].n === 0) {
-    await d.query(
-      "INSERT INTO channels (id,name,subtitle,type,icon,color) VALUES " +
-      "('gen','Chat General Familiar','Todos los integrantes','group','fa-users','bg-emerald-600')"
-    );
-  }
-  // Limpieza: quita el grupo viejo 'Solo Primos' si quedo en la nube.
-  try {
-    await d.query("DELETE FROM messages WHERE channel_id='primos'");
-  } catch (e) {}
-  try {
-    await d.query("DELETE FROM channels WHERE id='primos'");
-  } catch (e) {}
-  // Limpieza: quita 'Recetas de la Abuela' (ya no se usa).
-  try {
-    await d.query("DELETE FROM messages WHERE channel_id='recetas'");
-  } catch (e) {}
-  try {
-    await d.query("DELETE FROM channels WHERE id='recetas'");
-  } catch (e) {}
-  const p = await d.query('SELECT COUNT(*)::int AS n FROM posts');
-  if (p.rows[0].n === 0) {
-    const r = await d.query(
-      "INSERT INTO posts (user_id,user_name,user_family,user_avatar,image_url,caption,tag) VALUES " +
-      "(1,'Carlos Castro','Familia Castro','https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80','https://images.unsplash.com/photo-1511895426328-dc8714191300?auto=format&fit=crop&w=800&q=80','Bienvenidos a MiFamilia con base de datos.','Cotidiano') RETURNING id"
-    );
-    await d.query('INSERT INTO comments (post_id,user_name,text) VALUES ($1,$2,$3)', [r.rows[0].id, 'Maria Perez', 'Que bueno que ya guardamos los recuerdos.']);
-  }
-}
-app.get('/api/health', async (req, res) => {
-  try {
-    await getDb().query('SELECT 1');
-    res.json({ ok: true, db: 'up' });
-  } catch (e) {
-    console.error('HEALTH db down:', e.code || '', e.message);
-    res.status(500).json({ ok: false, db: 'down', code: e.code || null, error: e.message, url: getDb().maskedUrl ? getDb().maskedUrl() : undefined });
-  }
+app.disable('x-powered-by');
+app.use(express.json({ limit: '8mb' }));
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  next();
 });
 
-var ADMIN_PHONE = '+569 82209690';
+/* ---------------------------------------------------------------- utils */
 
-app.get('/api/users', async (req, res) => {
-  try {
-    let rows;
-    try {
-      rows = (await getDb().query('SELECT id,name,role,family,avatar,birthdate,is_admin,phone FROM users ORDER BY id')).rows;
-    } catch (e) {
-      try {
-        rows = (await getDb().query('SELECT id,name,role,family,avatar,birthdate FROM users ORDER BY id')).rows;
-      } catch (e2) {
-        rows = (await getDb().query('SELECT id,name,role,family,avatar FROM users ORDER BY id')).rows;
-      }
-    }
-    // Nunca expone pass_hash; el telefono solo lo ve el admin.
-    const meId = Number(req.query.meId) || 0;
-    let iAmAdmin = false;
-    try {
-      if (meId) {
-        const me = (await getDb().query('SELECT is_admin,phone FROM users WHERE id=$1', [meId])).rows[0];
-        iAmAdmin = !!me && (Number(me.is_admin) === 1 || String(me.phone || '').replace(/\s/g, '') === '+56982209690');
-      }
-    } catch (e) {}
-    res.json(rows.map((u) => ({
-      id: u.id, name: u.name, role: u.role, family: u.family, avatar: u.avatar,
-      birthdate: u.birthdate || '', is_admin: Number(u.is_admin) === 1,
-      phone: iAmAdmin ? (u.phone || '') : ''
-    })));
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
+const ROLES = ['miembro', 'lider', 'pastor', 'admin'];
+const isLeader = (u) => ['lider', 'pastor', 'admin'].includes(u.role);
+const isAdmin = (u) => u.role === 'admin';
+const isPastoral = (u) => ['pastor', 'admin'].includes(u.role);
 
-var COUNTRIES = [
-  { code: '+52', name: 'Mexico', flag: '🇲🇽' },
-  { code: '+57', name: 'Colombia', flag: '🇨🇴' },
-  { code: '+34', name: 'Espana', flag: '🇪🇸' },
-  { code: '+1', name: 'EE.UU.', flag: '🇺🇸' },
-  { code: '+54', name: 'Argentina', flag: '🇦🇷' },
-  { code: '+569', name: 'Chile movil', flag: '🇨🇱' },
-  { code: '+56', name: 'Chile', flag: '🇨🇱' },
-  { code: '+51', name: 'Peru', flag: '🇵🇪' },
-  { code: '+58', name: 'Venezuela', flag: '🇻🇪' },
-  { code: '+502', name: 'Guatemala', flag: '🇬🇹' },
-  { code: '+503', name: 'El Salvador', flag: '🇸🇻' },
-  { code: '+504', name: 'Honduras', flag: '🇭🇳' },
-  { code: '+505', name: 'Nicaragua', flag: '🇳🇮' },
-  { code: '+506', name: 'Costa Rica', flag: '🇨🇷' },
-  { code: '+507', name: 'Panama', flag: '🇵🇦' },
-  { code: '+593', name: 'Ecuador', flag: '🇪🇨' },
-  { code: '+591', name: 'Bolivia', flag: '🇧🇴' },
-  { code: '+595', name: 'Paraguay', flag: '🇵🇾' },
-  { code: '+598', name: 'Uruguay', flag: '🇺🇾' },
-  { code: '+55', name: 'Brasil', flag: '🇧🇷' }
-];
+function str(v, max) {
+  return String(v == null ? '' : v).trim().slice(0, max || 1000);
+}
 
 function normPhone(prefix, number) {
-  var digits = String(number || '').replace(/\D/g, '').slice(0, 15);
-  var pre = String(prefix || '+52').trim().slice(0, 6);
-  return { phone: pre + ' ' + digits, digits: digits };
+  const digits = (String(prefix || '') + String(number || '')).replace(/\D/g, '');
+  return digits.length >= 8 && digits.length <= 15 ? '+' + digits : '';
 }
 
-function avatarFor(name) {
-  var initial = encodeURIComponent((name || 'F').trim().charAt(0).toUpperCase() || 'F');
-  return 'https://ui-avatars.com/api/?name=' + initial + '&background=10b981&color=fff&size=150';
+function validDate(s) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s));
 }
 
-// Crea el admin si aun no existe (para entrar la primera vez).
-// POST /api/auth/seed-admin { name, phone, password, birthdate, family }
-app.post('/api/auth/seed-admin', async (req, res) => {
-  try {
-    const b = req.body || {};
-    const name = String(b.name || 'Admin').trim().slice(0, 80) || 'Admin';
-    const pass = String(b.password || '');
-    const birthdate = String(b.birthdate || '1980-01-01').slice(0, 10);
-    const family = String(b.family || 'Mi Familia').trim().slice(0, 80) || 'Mi Familia';
-    if (pass.length < 6) return res.status(400).json({ error: 'Contrasena minimo 6 caracteres' });
-    const d = getDb();
-    // Acepta el admin aunque venga con espacios, con +56 o +569: basta que termine en 82209690.
-    const allDigits = String(b.prefix || '') + ' ' + String(b.phone || '');
-    const onlyDigits = allDigits.replace(/\D/g, '');
-    if (!onlyDigits.endsWith('82209690')) return res.status(403).json({ error: 'Solo el numero del admin (+569 82209690).' });
-    const np = { phone: '+569 82209690', digits: '82209690' };
-    const ex = (await d.query('SELECT id FROM users WHERE phone=$1', [np.phone])).rows[0];
-    if (ex) {
-      await d.query('UPDATE users SET is_admin=1 WHERE id=$1', [ex.id]);
-      return res.json({ ok: true, created: false });
-    }
-    const bcrypt = require('bcryptjs');
-    const hash = await bcrypt.hash(pass, 10);
-    try {
-      await d.query(
-        'INSERT INTO users (name,role,family,avatar,phone,pass_hash,birthdate,is_admin) VALUES ($1,$2,$3,$4,$5,$6,$7,1)',
-        [name, 'Admin', family, avatarFor(name), np.phone, hash, birthdate]
-      );
-    } catch (e) {
-      if (e.code === '23505') {
-        await d.query('UPDATE users SET is_admin=1 WHERE phone=$1', [np.phone]);
-        return res.json({ ok: true, created: false });
-      }
-      throw e;
-    }
-    res.status(201).json({ ok: true, created: true });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
+function youtubeId(url) {
+  const s = String(url || '').trim();
+  if (/^[\w-]{11}$/.test(s)) return s;
+  const m = /(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/))([\w-]{11})/.exec(s);
+  return m ? m[1] : '';
+}
 
-app.post('/api/auth/register', async (req, res) => {
-  try {
-    const b = req.body || {};
-    const name = String(b.name || '').trim().slice(0, 80);
-    const prefix = String(b.prefix || '+52').trim().slice(0, 6);
-    const np = normPhone(prefix, b.phone);
-    const pass = String(b.password || '');
-    const family = String(b.family || 'Mi Familia').trim().slice(0, 80) || 'Mi Familia';
-    const role = String(b.role || 'Familiar').trim().slice(0, 40) || 'Familiar';
-    const birthdate = String(b.birthdate || '').slice(0, 10);
-    let avatar = String(b.avatar || '').slice(0, 8 * 1024 * 1024);
-    if (name.length < 2) return res.status(400).json({ error: 'Nombre minimo 2 caracteres' });
-    if (!birthdate) return res.status(400).json({ error: 'Fecha de nacimiento requerida' });
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(birthdate)) return res.status(400).json({ error: 'Fecha de nacimiento invalida' });
-    if (np.digits.length < 7) return res.status(400).json({ error: 'Numero de telefono invalido (minimo 7 digitos)' });
-    if (pass.length < 6) return res.status(400).json({ error: 'Contrasena minimo 6 caracteres' });
-    if (avatar && !/^data:image\/(jpeg|png|webp);base64,/.test(avatar) && !/^https?:\/\//.test(avatar)) {
-      return res.status(400).json({ error: 'Foto de perfil invalida' });
-    }
-    if (!avatar) avatar = avatarFor(name);
-    const bcrypt = require('bcryptjs');
-    const hash = await bcrypt.hash(pass, 10);
-    const d = getDb();
-    let row;
-    // El numero del admin siempre queda como admin.
-    const isAdmin = np.phone.replace(/\s/g, '') === '+56982209690' ? 1 : 0;
-    try {
-      try {
-        const r = await d.query(
-          'INSERT INTO users (name,role,family,avatar,phone,pass_hash,birthdate,is_admin) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,name,role,family,avatar,phone,birthdate,is_admin',
-          [name, role, family, avatar, np.phone, hash, birthdate, isAdmin]
-        );
-        row = r.rows[0];
-      } catch (e) {
-        if (/birthdate|is_admin|column/i.test(e.message || '')) {
-          try {
-            const r = await d.query(
-              'INSERT INTO users (name,role,family,avatar,phone,pass_hash) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id,name,role,family,avatar,phone',
-              [name, role, family, avatar, np.phone, hash]
-            );
-            row = r.rows[0];
-            row.birthdate = birthdate;
-            row.is_admin = isAdmin;
-            try { await d.query('UPDATE users SET birthdate=$1,is_admin=$2 WHERE id=$3', [birthdate, isAdmin, row.id]); } catch (ee) {}
-          } catch (e2) {
-            if (e2.code === '23505') return res.status(409).json({ error: 'Ese numero ya esta registrado. Inicia sesion.' });
-            throw e2;
-          }
-        } else throw e;
-      }
-    } catch (e) {
-      if (e.code === '23505') return res.status(409).json({ error: 'Ese numero ya esta registrado. Inicia sesion.' });
-      console.error('REGISTER fallo:', e.code, e.message);
-      throw e;
-    }
-    res.status(201).json({ user: row });
-  } catch (e) {
-    console.error('REGISTER 500:', e.code || '', e.message || e);
-    res.status(500).json({ error: (e.code ? e.code + ' ' : '') + (e.message || 'Error interno') });
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+// Envuelve handlers async para enviar errores como JSON.
+const h = (fn) => (req, res) => {
+  Promise.resolve(fn(req, res)).catch((e) => {
+    if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });
+    console.error(req.method, req.path, e);
+    res.status(500).json({ error: 'Error interno del servidor' });
+  });
+};
+
+function publicUser(u) {
+  return {
+    id: u.id, name: u.name, avatar: u.avatar, ministry: u.ministry,
+    role: u.role, birthdate: u.birthdate, phone: u.phone
+  };
+}
+
+/* ----------------------------------------------------------------- auth */
+
+async function createSession(userId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  await db.query('INSERT INTO sessions (token, user_id) VALUES (?, ?)', [token, userId]);
+  return token;
+}
+
+async function userFromToken(token) {
+  if (!/^[a-f0-9]{64}$/.test(token || '')) return null;
+  return db.one(
+    'SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?',
+    [token]
+  );
+}
+
+function requireUser(req, res, next) {
+  const header = req.get('authorization') || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  userFromToken(token).then((u) => {
+    if (!u) return res.status(401).json({ error: 'Sesion expirada. Vuelve a entrar.' });
+    req.user = u;
+    req.token = token;
+    next();
+  }, (e) => {
+    console.error('auth', e);
+    res.status(500).json({ error: 'Error interno del servidor' });
+  });
+}
+
+function requireLeader(req, res, next) {
+  if (!isLeader(req.user)) return res.status(403).json({ error: 'Solo lideres o pastores pueden hacer esto.' });
+  next();
+}
+
+function requireAdmin(req, res, next) {
+  if (!isAdmin(req.user)) return res.status(403).json({ error: 'Solo el administrador puede hacer esto.' });
+  next();
+}
+
+// Freno simple contra adivinar claves: 8 intentos fallidos por IP cada 15 min.
+const failedLogins = new Map();
+function tooManyAttempts(ip) {
+  const f = failedLogins.get(ip);
+  if (!f) return false;
+  if (Date.now() - f.since > 15 * 60 * 1000) { failedLogins.delete(ip); return false; }
+  return f.count >= 8;
+}
+function registerFailure(ip) {
+  const f = failedLogins.get(ip) || { count: 0, since: Date.now() };
+  f.count++;
+  failedLogins.set(ip, f);
+}
+
+app.get('/api/config', (req, res) => res.json({ churchName: CHURCH_NAME }));
+
+app.get('/api/health', h(async (req, res) => {
+  await db.query('SELECT 1');
+  res.json({ ok: true });
+}));
+
+app.post('/api/auth/register', h(async (req, res) => {
+  const b = req.body || {};
+  const name = str(b.name, 80);
+  const phone = normPhone(b.prefix, b.phone);
+  const password = String(b.password || '');
+  const birthdate = str(b.birthdate, 10);
+  const ministry = str(b.ministry, 60);
+  const avatar = str(b.avatar, 255);
+
+  if (name.length < 2) throw new HttpError(400, 'Escribe tu nombre completo.');
+  if (!phone) throw new HttpError(400, 'Numero de telefono invalido.');
+  if (password.length < 6) throw new HttpError(400, 'La contrasena debe tener al menos 6 caracteres.');
+  if (birthdate && !validDate(birthdate)) throw new HttpError(400, 'Fecha de nacimiento invalida.');
+  if (avatar && !/^\/img\/\d+$/.test(avatar)) throw new HttpError(400, 'Foto invalida.');
+
+  if (await db.one('SELECT id FROM users WHERE phone = ?', [phone])) {
+    throw new HttpError(409, 'Ese numero ya esta registrado. Inicia sesion.');
   }
-});
+  // La primera persona en registrarse queda como administrador.
+  const count = (await db.one('SELECT COUNT(*) AS n FROM users')).n;
+  const role = Number(count) === 0 ? 'admin' : 'miembro';
+  const hash = await bcrypt.hash(password, 10);
+  const r = await db.query(
+    'INSERT INTO users (name, phone, pass_hash, avatar, birthdate, ministry, role) VALUES (?,?,?,?,?,?,?)',
+    [name, phone, hash, avatar, birthdate, ministry, role]
+  );
+  const user = await db.one('SELECT * FROM users WHERE id = ?', [r.insertId]);
+  const token = await createSession(user.id);
+  broadcast({ type: 'members' });
+  res.status(201).json({ token, user: publicUser(user) });
+}));
 
-app.post('/api/auth/login', async (req, res) => {
-  try {
-    const b = req.body || {};
-    const prefix = String(b.prefix || '+52').trim().slice(0, 6);
-    const np = normPhone(prefix, b.phone);
-    const pass = String(b.password || '');
-    if (!np.digits || !pass) return res.status(400).json({ error: 'Telefono y contrasena requeridos' });
-    const d = getDb();
-    const r = await d.query('SELECT * FROM users WHERE phone=$1', [np.phone]);
-    const u = r.rows[0];
-    if (!u || !u.pass_hash) return res.status(401).json({ error: 'Credenciales invalidas' });
-    const bcrypt = require('bcryptjs');
-    const ok = await bcrypt.compare(pass, u.pass_hash);
-    if (!ok) return res.status(401).json({ error: 'Credenciales invalidas' });
-    // Si es el numero del admin pero aun no tiene la marca, la corrige.
-    try {
-      if (String(u.phone || '').replace(/\s/g, '') === '+56982209690' && Number(u.is_admin) !== 1) {
-        await d.query('UPDATE users SET is_admin=1 WHERE id=$1', [u.id]);
-        u.is_admin = 1;
-      }
-    } catch (e) {}
-    res.json({ user: { id: u.id, name: u.name, role: u.role, family: u.family, avatar: u.avatar, phone: u.phone, birthdate: u.birthdate || '', is_admin: Number(u.is_admin) === 1 } });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
+app.post('/api/auth/login', h(async (req, res) => {
+  const ip = req.ip;
+  if (tooManyAttempts(ip)) throw new HttpError(429, 'Demasiados intentos. Espera 15 minutos.');
+  const b = req.body || {};
+  const phone = normPhone(b.prefix, b.phone);
+  const user = phone ? await db.one('SELECT * FROM users WHERE phone = ?', [phone]) : null;
+  const ok = user && await bcrypt.compare(String(b.password || ''), user.pass_hash);
+  if (!ok) {
+    registerFailure(ip);
+    throw new HttpError(401, 'Numero o contrasena incorrectos.');
+  }
+  failedLogins.delete(ip);
+  const token = await createSession(user.id);
+  res.json({ token, user: publicUser(user) });
+}));
 
-app.post('/api/auth/reset', async (req, res) => {
-  // Solo el ADMIN puede resetear claves. El familiar olvidado le escribe
-  // por WhatsApp al admin y el admin le crea la clave temporal desde la app.
-  // Body: { prefix, phone, newPassword, helperId }
-  try {
-    const b = req.body || {};
-    const np = normPhone(String(b.prefix || '+52').trim().slice(0, 6), b.phone);
-    const newPass = String(b.newPassword || '');
-    const helperId = Number(b.helperId) || 0;
-    if (np.digits.length < 7) return res.status(400).json({ error: 'Numero invalido' });
-    if (newPass.length < 6) return res.status(400).json({ error: 'Nueva contrasena minimo 6 caracteres' });
-    const d = getDb();
-    const helper = (await d.query('SELECT id,name,is_admin,phone FROM users WHERE id=$1', [helperId])).rows[0];
-    if (!helper) return res.status(403).json({ error: 'Solo el admin con sesion puede resetear claves.' });
-    const helperIsAdmin = Number(helper.is_admin) === 1 || String(helper.phone || '').replace(/\s/g, '') === '+56982209690';
-    if (!helperIsAdmin) return res.status(403).json({ error: 'Solo el admin puede resetear claves. Escribele por WhatsApp al +569 82209690.' });
-    const target = (await d.query('SELECT id,name FROM users WHERE phone=$1', [np.phone])).rows[0];
-    if (!target) return res.status(404).json({ error: 'Ese numero no esta registrado.' });
-    if (target.id === helperId) return res.status(400).json({ error: 'Ya estas dentro: cambia tu clave desde tu perfil.' });
-    const bcrypt = require('bcryptjs');
-    const hash = await bcrypt.hash(newPass, 10);
-    await d.query('UPDATE users SET pass_hash=$1 WHERE id=$2', [hash, target.id]);
-    console.log('RESET clave para ' + target.name + ' ayudado por ' + helper.name);
-    res.json({ ok: true, name: target.name });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
+app.post('/api/auth/logout', requireUser, h(async (req, res) => {
+  await db.query('DELETE FROM sessions WHERE token = ?', [req.token]);
+  res.json({ ok: true });
+}));
 
-app.put('/api/users/:id/avatar', async (req, res) => {
-  try {
-    const avatar = String((req.body || {}).avatar || '').slice(0, 8 * 1024 * 1024);
-    if (!/^data:image\/(jpeg|png|webp);base64,/.test(avatar)) {
-      return res.status(400).json({ error: 'Foto invalida. Usa JPG, PNG o WEBP.' });
+app.get('/api/me', requireUser, (req, res) => res.json({ user: publicUser(req.user) }));
+
+app.put('/api/me', requireUser, h(async (req, res) => {
+  const b = req.body || {};
+  const name = b.name !== undefined ? str(b.name, 80) : req.user.name;
+  const ministry = b.ministry !== undefined ? str(b.ministry, 60) : req.user.ministry;
+  const birthdate = b.birthdate !== undefined ? str(b.birthdate, 10) : req.user.birthdate;
+  const avatar = b.avatar !== undefined ? str(b.avatar, 255) : req.user.avatar;
+  if (name.length < 2) throw new HttpError(400, 'Escribe tu nombre completo.');
+  if (birthdate && !validDate(birthdate)) throw new HttpError(400, 'Fecha de nacimiento invalida.');
+  if (avatar && !/^\/img\/\d+$/.test(avatar)) throw new HttpError(400, 'Foto invalida.');
+  await db.query('UPDATE users SET name=?, ministry=?, birthdate=?, avatar=? WHERE id=?',
+    [name, ministry, birthdate, avatar, req.user.id]);
+  const user = await db.one('SELECT * FROM users WHERE id = ?', [req.user.id]);
+  broadcast({ type: 'members' });
+  res.json({ user: publicUser(user) });
+}));
+
+app.put('/api/me/password', requireUser, h(async (req, res) => {
+  const b = req.body || {};
+  const ok = await bcrypt.compare(String(b.current || ''), req.user.pass_hash);
+  if (!ok) throw new HttpError(400, 'La contrasena actual no es correcta.');
+  const next = String(b.password || '');
+  if (next.length < 6) throw new HttpError(400, 'La nueva contrasena debe tener al menos 6 caracteres.');
+  await db.query('UPDATE users SET pass_hash=? WHERE id=?', [await bcrypt.hash(next, 10), req.user.id]);
+  // Cierra las demas sesiones abiertas.
+  await db.query('DELETE FROM sessions WHERE user_id=? AND token<>?', [req.user.id, req.token]);
+  res.json({ ok: true });
+}));
+
+/* --------------------------------------------------------------- images */
+
+// Las fotos se guardan en la base de datos y se sirven en /img/:id.
+// Se permite subir sin sesion solo para la foto de perfil del registro.
+app.post('/api/images', h(async (req, res) => {
+  const header = req.get('authorization') || '';
+  const user = header.startsWith('Bearer ') ? await userFromToken(header.slice(7)) : null;
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String((req.body || {}).data || ''));
+  if (!m) throw new HttpError(400, 'Formato de imagen no valido (usa JPG, PNG o WEBP).');
+  const buf = Buffer.from(m[2], 'base64');
+  if (buf.length > 4 * 1024 * 1024) throw new HttpError(413, 'La imagen pesa demasiado (max 4 MB).');
+  if (!user && buf.length > 400 * 1024) throw new HttpError(413, 'La foto de perfil pesa demasiado.');
+  const r = await db.query('INSERT INTO images (user_id, mime, data) VALUES (?,?,?)', [user ? user.id : null, m[1], buf]);
+  res.status(201).json({ url: '/img/' + r.insertId });
+}));
+
+app.get('/img/:id', h(async (req, res) => {
+  const img = await db.one('SELECT mime, data FROM images WHERE id = ?', [Number(req.params.id) || 0]);
+  if (!img) return res.status(404).end();
+  res.setHeader('Content-Type', img.mime);
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.end(img.data);
+}));
+
+/* -------------------------------------------------------------- members */
+
+app.get('/api/members', requireUser, h(async (req, res) => {
+  const rows = await db.query('SELECT id, name, avatar, ministry, role, birthdate, phone, created_at FROM users ORDER BY name');
+  const seePhones = isPastoral(req.user);
+  res.json(rows.map((u) => ({
+    id: u.id, name: u.name, avatar: u.avatar, ministry: u.ministry, role: u.role,
+    // Para el resto solo se comparte dia y mes del cumpleanos.
+    birthday: u.birthdate ? u.birthdate.slice(5) : '',
+    phone: seePhones || u.id === req.user.id ? u.phone : ''
+  })));
+}));
+
+app.put('/api/members/:id/role', requireUser, requireAdmin, h(async (req, res) => {
+  const id = Number(req.params.id);
+  const role = String((req.body || {}).role || '');
+  if (!ROLES.includes(role)) throw new HttpError(400, 'Rol invalido.');
+  if (id === req.user.id && role !== 'admin') {
+    const admins = (await db.one("SELECT COUNT(*) AS n FROM users WHERE role='admin'")).n;
+    if (Number(admins) <= 1) throw new HttpError(400, 'Debe quedar al menos un administrador.');
+  }
+  await db.query('UPDATE users SET role=? WHERE id=?', [role, id]);
+  broadcast({ type: 'members' });
+  res.json({ ok: true });
+}));
+
+app.post('/api/members/:id/reset-password', requireUser, requireAdmin, h(async (req, res) => {
+  const id = Number(req.params.id);
+  const password = String((req.body || {}).password || '');
+  if (password.length < 6) throw new HttpError(400, 'La clave temporal debe tener al menos 6 caracteres.');
+  const r = await db.query('UPDATE users SET pass_hash=? WHERE id=?', [await bcrypt.hash(password, 10), id]);
+  if (!r.affectedRows) throw new HttpError(404, 'Miembro no encontrado.');
+  await db.query('DELETE FROM sessions WHERE user_id=?', [id]);
+  res.json({ ok: true });
+}));
+
+app.delete('/api/members/:id', requireUser, requireAdmin, h(async (req, res) => {
+  const id = Number(req.params.id);
+  if (id === req.user.id) throw new HttpError(400, 'No puedes eliminar tu propia cuenta.');
+  await db.query("DELETE FROM messages WHERE channel_id LIKE 'dm-%' AND (channel_id LIKE ? OR channel_id LIKE ?)", ['dm-' + id + '-%', 'dm-%-' + id]);
+  await db.query("DELETE FROM channels WHERE kind='direct' AND (id LIKE ? OR id LIKE ?)", ['dm-' + id + '-%', 'dm-%-' + id]);
+  await db.query('DELETE FROM users WHERE id=?', [id]);
+  broadcast({ type: 'members' });
+  res.json({ ok: true });
+}));
+
+/* ---------------------------------------------------------------- posts */
+
+app.get('/api/posts', requireUser, h(async (req, res) => {
+  const before = Number(req.query.before) || 2147483647;
+  const posts = await db.query(
+    `SELECT p.id, p.kind, p.text, p.image, p.created_at, p.user_id,
+            u.name, u.avatar, u.ministry, u.role,
+            (SELECT COUNT(*) FROM post_likes l WHERE l.post_id = p.id) AS likes,
+            EXISTS(SELECT 1 FROM post_likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked
+       FROM posts p JOIN users u ON u.id = p.user_id
+      WHERE p.id < ?
+      ORDER BY p.id DESC LIMIT 15`,
+    [req.user.id, before]
+  );
+  const ids = posts.map((p) => p.id);
+  const comments = ids.length ? await db.query(
+    `SELECT c.id, c.post_id, c.text, c.created_at, c.user_id, u.name, u.avatar
+       FROM comments c JOIN users u ON u.id = c.user_id
+      WHERE c.post_id IN (?) ORDER BY c.id`, [ids]) : [];
+  res.json(posts.map((p) => ({
+    id: p.id, kind: p.kind, text: p.text, image: p.image, created_at: p.created_at,
+    author: { id: p.user_id, name: p.name, avatar: p.avatar, ministry: p.ministry, role: p.role },
+    likes: Number(p.likes), liked: !!Number(p.liked),
+    comments: comments.filter((c) => c.post_id === p.id).map((c) => ({
+      id: c.id, text: c.text, created_at: c.created_at,
+      author: { id: c.user_id, name: c.name, avatar: c.avatar }
+    }))
+  })));
+}));
+
+app.post('/api/posts', requireUser, h(async (req, res) => {
+  const b = req.body || {};
+  const text = str(b.text, 2000);
+  const image = str(b.image, 255);
+  let kind = ['anuncio', 'testimonio', 'foto'].includes(b.kind) ? b.kind : 'foto';
+  if (kind === 'anuncio' && !isLeader(req.user)) kind = 'testimonio';
+  if (!text && !image) throw new HttpError(400, 'Escribe algo o agrega una foto.');
+  if (image && !/^\/img\/\d+$/.test(image)) throw new HttpError(400, 'Foto invalida.');
+  const r = await db.query('INSERT INTO posts (user_id, kind, text, image) VALUES (?,?,?,?)',
+    [req.user.id, kind, text, image]);
+  broadcast({ type: 'posts', by: req.user.id });
+  res.status(201).json({ id: r.insertId });
+}));
+
+app.delete('/api/posts/:id', requireUser, h(async (req, res) => {
+  const post = await db.one('SELECT user_id FROM posts WHERE id=?', [Number(req.params.id)]);
+  if (!post) throw new HttpError(404, 'Publicacion no encontrada.');
+  if (post.user_id !== req.user.id && !isLeader(req.user)) throw new HttpError(403, 'No puedes borrar esta publicacion.');
+  await db.query('DELETE FROM posts WHERE id=?', [Number(req.params.id)]);
+  broadcast({ type: 'posts' });
+  res.json({ ok: true });
+}));
+
+app.post('/api/posts/:id/like', requireUser, h(async (req, res) => {
+  const id = Number(req.params.id);
+  const del = await db.query('DELETE FROM post_likes WHERE post_id=? AND user_id=?', [id, req.user.id]);
+  if (!del.affectedRows) await db.query('INSERT IGNORE INTO post_likes (post_id, user_id) VALUES (?,?)', [id, req.user.id]);
+  const n = (await db.one('SELECT COUNT(*) AS n FROM post_likes WHERE post_id=?', [id])).n;
+  res.json({ liked: !del.affectedRows, likes: Number(n) });
+}));
+
+app.post('/api/posts/:id/comments', requireUser, h(async (req, res) => {
+  const text = str((req.body || {}).text, 500);
+  if (!text) throw new HttpError(400, 'Escribe un comentario.');
+  const id = Number(req.params.id);
+  if (!await db.one('SELECT id FROM posts WHERE id=?', [id])) throw new HttpError(404, 'Publicacion no encontrada.');
+  await db.query('INSERT INTO comments (post_id, user_id, text) VALUES (?,?,?)', [id, req.user.id, text]);
+  broadcast({ type: 'posts', by: req.user.id });
+  res.status(201).json({ ok: true });
+}));
+
+/* -------------------------------------------------------------- prayers */
+
+app.get('/api/prayers', requireUser, h(async (req, res) => {
+  const rows = await db.query(
+    `SELECT p.id, p.text, p.anonymous, p.answered, p.created_at, p.user_id, u.name, u.avatar,
+            (SELECT COUNT(*) FROM prayer_supports s WHERE s.prayer_id = p.id) AS supports,
+            EXISTS(SELECT 1 FROM prayer_supports s WHERE s.prayer_id = p.id AND s.user_id = ?) AS supported
+       FROM prayers p JOIN users u ON u.id = p.user_id
+      ORDER BY p.answered ASC, p.id DESC LIMIT 100`, [req.user.id]);
+  res.json(rows.map((p) => {
+    const mine = p.user_id === req.user.id;
+    const hidden = p.anonymous && !mine;
+    return {
+      id: p.id, text: p.text, anonymous: !!p.anonymous, answered: !!p.answered,
+      created_at: p.created_at, mine, canManage: mine || isPastoral(req.user),
+      author: hidden ? null : { id: p.user_id, name: p.name, avatar: p.avatar },
+      supports: Number(p.supports), supported: !!Number(p.supported)
+    };
+  }));
+}));
+
+app.post('/api/prayers', requireUser, h(async (req, res) => {
+  const b = req.body || {};
+  const text = str(b.text, 1000);
+  if (text.length < 5) throw new HttpError(400, 'Cuentanos un poco mas sobre tu peticion.');
+  await db.query('INSERT INTO prayers (user_id, text, anonymous) VALUES (?,?,?)', [req.user.id, text, b.anonymous ? 1 : 0]);
+  broadcast({ type: 'prayers', by: req.user.id });
+  res.status(201).json({ ok: true });
+}));
+
+app.post('/api/prayers/:id/pray', requireUser, h(async (req, res) => {
+  const id = Number(req.params.id);
+  const del = await db.query('DELETE FROM prayer_supports WHERE prayer_id=? AND user_id=?', [id, req.user.id]);
+  if (!del.affectedRows) await db.query('INSERT IGNORE INTO prayer_supports (prayer_id, user_id) VALUES (?,?)', [id, req.user.id]);
+  const n = (await db.one('SELECT COUNT(*) AS n FROM prayer_supports WHERE prayer_id=?', [id])).n;
+  res.json({ supported: !del.affectedRows, supports: Number(n) });
+}));
+
+async function managePrayer(req) {
+  const p = await db.one('SELECT user_id FROM prayers WHERE id=?', [Number(req.params.id)]);
+  if (!p) throw new HttpError(404, 'Peticion no encontrada.');
+  if (p.user_id !== req.user.id && !isPastoral(req.user)) throw new HttpError(403, 'No puedes modificar esta peticion.');
+}
+
+app.put('/api/prayers/:id/answered', requireUser, h(async (req, res) => {
+  await managePrayer(req);
+  await db.query('UPDATE prayers SET answered=? WHERE id=?', [(req.body || {}).answered ? 1 : 0, Number(req.params.id)]);
+  broadcast({ type: 'prayers' });
+  res.json({ ok: true });
+}));
+
+app.delete('/api/prayers/:id', requireUser, h(async (req, res) => {
+  await managePrayer(req);
+  await db.query('DELETE FROM prayers WHERE id=?', [Number(req.params.id)]);
+  broadcast({ type: 'prayers' });
+  res.json({ ok: true });
+}));
+
+/* --------------------------------------------------------------- events */
+
+app.get('/api/events', requireUser, h(async (req, res) => {
+  const past = req.query.past === '1';
+  const rows = await db.query(
+    past
+      ? 'SELECT * FROM events WHERE starts_at < UTC_TIMESTAMP() ORDER BY starts_at DESC LIMIT 50'
+      : 'SELECT * FROM events WHERE starts_at >= UTC_TIMESTAMP() - INTERVAL 3 HOUR ORDER BY starts_at ASC LIMIT 100'
+  );
+  res.json(rows.map((e) => ({
+    id: e.id, title: e.title, description: e.description, place: e.place,
+    kind: e.kind, starts_at: e.starts_at
+  })));
+}));
+
+app.post('/api/events', requireUser, requireLeader, h(async (req, res) => {
+  const b = req.body || {};
+  const title = str(b.title, 120);
+  const start = new Date(b.starts_at);
+  const kind = ['culto', 'actividad', 'reunion', 'especial'].includes(b.kind) ? b.kind : 'culto';
+  if (title.length < 3) throw new HttpError(400, 'Escribe el nombre del evento.');
+  if (isNaN(start.getTime())) throw new HttpError(400, 'Fecha y hora invalidas.');
+  const repeat = Math.min(Math.max(Number(b.repeatWeeks) || 1, 1), 26);
+  for (let i = 0; i < repeat; i++) {
+    const d = new Date(start.getTime() + i * 7 * 24 * 3600 * 1000);
+    await db.query('INSERT INTO events (title, description, place, kind, starts_at, user_id) VALUES (?,?,?,?,?,?)',
+      [title, str(b.description, 2000), str(b.place, 160), kind, d, req.user.id]);
+  }
+  broadcast({ type: 'events', by: req.user.id });
+  res.status(201).json({ ok: true, created: repeat });
+}));
+
+app.delete('/api/events/:id', requireUser, requireLeader, h(async (req, res) => {
+  await db.query('DELETE FROM events WHERE id=?', [Number(req.params.id)]);
+  broadcast({ type: 'events' });
+  res.json({ ok: true });
+}));
+
+/* -------------------------------------------------------------- sermons */
+
+app.get('/api/sermons', requireUser, h(async (req, res) => {
+  const rows = await db.query('SELECT * FROM sermons ORDER BY preached_on DESC, id DESC LIMIT 100');
+  res.json(rows.map((s) => ({
+    id: s.id, title: s.title, preacher: s.preacher, preached_on: s.preached_on,
+    bible_ref: s.bible_ref, youtube_id: s.youtube_id, notes: s.notes
+  })));
+}));
+
+app.post('/api/sermons', requireUser, requireLeader, h(async (req, res) => {
+  const b = req.body || {};
+  const title = str(b.title, 160);
+  const preachedOn = str(b.preached_on, 10);
+  const yt = b.youtube ? youtubeId(b.youtube) : '';
+  if (title.length < 3) throw new HttpError(400, 'Escribe el titulo de la predica.');
+  if (preachedOn && !validDate(preachedOn)) throw new HttpError(400, 'Fecha invalida.');
+  if (b.youtube && !yt) throw new HttpError(400, 'El enlace de YouTube no es valido.');
+  await db.query('INSERT INTO sermons (title, preacher, preached_on, bible_ref, youtube_id, notes, user_id) VALUES (?,?,?,?,?,?,?)',
+    [title, str(b.preacher, 80), preachedOn, str(b.bible_ref, 80), yt, str(b.notes, 5000), req.user.id]);
+  broadcast({ type: 'sermons', by: req.user.id });
+  res.status(201).json({ ok: true });
+}));
+
+app.delete('/api/sermons/:id', requireUser, requireLeader, h(async (req, res) => {
+  await db.query('DELETE FROM sermons WHERE id=?', [Number(req.params.id)]);
+  broadcast({ type: 'sermons' });
+  res.json({ ok: true });
+}));
+
+/* ----------------------------------------------------------------- chat */
+
+function dmMembers(channelId) {
+  const m = /^dm-(\d+)-(\d+)$/.exec(channelId);
+  return m ? [Number(m[1]), Number(m[2])] : null;
+}
+
+function canAccessChannel(user, channel) {
+  if (!channel) return false;
+  if (channel.kind === 'group') return true;
+  const ids = dmMembers(channel.id);
+  return !!ids && ids.includes(user.id);
+}
+
+async function getChannel(req) {
+  const ch = await db.one('SELECT * FROM channels WHERE id=?', [String(req.params.id)]);
+  if (!canAccessChannel(req.user, ch)) throw new HttpError(404, 'Chat no encontrado.');
+  return ch;
+}
+
+app.get('/api/channels', requireUser, h(async (req, res) => {
+  const me = req.user.id;
+  const rows = await db.query(
+    `SELECT c.*, m.id AS last_id, m.text AS last_text, m.image AS last_image, m.created_at AS last_at, u.name AS last_name
+       FROM channels c
+       LEFT JOIN messages m ON m.id = (SELECT MAX(id) FROM messages WHERE channel_id = c.id)
+       LEFT JOIN users u ON u.id = m.user_id
+      WHERE c.kind = 'group' OR c.id LIKE ? OR c.id LIKE ?
+      ORDER BY (c.kind = 'group') DESC, COALESCE(m.id, 0) DESC, c.created_at`,
+    ['dm-' + me + '-%', 'dm-%-' + me]
+  );
+  const peers = {};
+  const peerIds = rows.filter((c) => c.kind === 'direct').map((c) => dmMembers(c.id).find((x) => x !== me));
+  if (peerIds.length) {
+    (await db.query('SELECT id, name, avatar FROM users WHERE id IN (?)', [peerIds])).forEach((u) => { peers[u.id] = u; });
+  }
+  const list = [];
+  for (const c of rows) {
+    const item = {
+      id: c.id, kind: c.kind, name: c.name, description: c.description, icon: c.icon, avatar: '',
+      last: c.last_id ? { id: c.last_id, text: c.last_text, image: !!c.last_image, at: c.last_at, name: c.last_name } : null
+    };
+    if (c.kind === 'direct') {
+      const ids = dmMembers(c.id);
+      if (!ids || !ids.includes(me)) continue;
+      const peer = peers[ids.find((x) => x !== me)];
+      if (!peer) continue;
+      item.name = peer.name;
+      item.avatar = peer.avatar;
+      item.peerId = peer.id;
+      item.description = 'Mensaje privado';
     }
-    const r = await getDb().query(
-      'UPDATE users SET avatar=$1 WHERE id=$2 RETURNING id,name,role,family,avatar,phone',
-      [avatar, Number(req.params.id)]
-    );
-    if (!r.rows[0]) return res.status(404).json({ error: 'Usuario no encontrado' });
-    res.json({ user: r.rows[0] });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
+    list.push(item);
+  }
+  res.json(list);
+}));
 
-// Backup solo-admin: descarga todo (usuarios sin claves, fotos, chats).
-// El admin lo guarda cada semana en su PC/Drive.
-app.get('/api/admin/backup', async (req, res) => {
-  try {
-    const adminId = Number(req.query.adminId) || 0;
-    const d = getDb();
-    const admin = (await d.query('SELECT id,is_admin,phone FROM users WHERE id=$1', [adminId])).rows[0];
-    const ok = !!admin && (Number(admin.is_admin) === 1 || String(admin.phone || '').replace(/\s/g, '') === '+56982209690');
-    if (!ok) return res.status(403).json({ error: 'Solo el admin puede descargar el respaldo.' });
-    const users = (await d.query('SELECT id,name,role,family,avatar,birthdate,phone,created_at FROM users ORDER BY id')).rows;
-    const posts = (await d.query('SELECT * FROM posts ORDER BY id')).rows;
-    for (const p of posts) {
-      p.comments = (await d.query('SELECT id,user_name,text,created_at FROM comments WHERE post_id=$1 ORDER BY id', [p.id])).rows;
-      p.likes = (await d.query('SELECT user_id FROM likes WHERE post_id=$1', [p.id])).rows.map((x) => x.user_id);
-    }
-    const channels = (await d.query('SELECT * FROM channels ORDER BY id')).rows;
-    let messages = [];
-    try {
-      messages = (await d.query('SELECT id,channel_id,sender,text,LEFT(image_url,200000) AS image_url,created_at FROM messages ORDER BY id LIMIT 2000')).rows;
-    } catch (e) {
-      messages = (await d.query('SELECT id,channel_id,sender,text,created_at FROM messages ORDER BY id LIMIT 2000')).rows;
-    }
-    res.json({ app: 'MiFamilia', at: new Date().toISOString(), users, posts, channels, messages });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
+app.post('/api/channels', requireUser, requireLeader, h(async (req, res) => {
+  const b = req.body || {};
+  const name = str(b.name, 80);
+  if (name.length < 3) throw new HttpError(400, 'Escribe el nombre del grupo.');
+  const id = 'g-' + crypto.randomBytes(5).toString('hex');
+  const icon = /^fa-[a-z0-9-]+$/.test(b.icon || '') ? b.icon : 'fa-users';
+  await db.query("INSERT INTO channels (id, name, description, icon, kind) VALUES (?,?,?,?, 'group')",
+    [id, name, str(b.description, 160), icon]);
+  broadcast({ type: 'channels' });
+  res.status(201).json({ id });
+}));
 
-app.get('/api/posts', async (req, res) => {
-  try {
-    const d = getDb();
-    const posts = (await d.query('SELECT * FROM posts ORDER BY created_at DESC LIMIT 100')).rows;
-    for (const p of posts) {
-      const comments = await d.query('SELECT id,user_name AS "userName",text FROM comments WHERE post_id=$1 ORDER BY id', [p.id]);
-      const likes = await d.query('SELECT user_id FROM likes WHERE post_id=$1', [p.id]);
-      p.comments = comments.rows;
-      p.likes = likes.rows.map((x) => x.user_id);
-      p.userName = p.user_name; p.userFamily = p.user_family;
-      p.userAvatar = p.user_avatar; p.imageUrl = p.image_url;
-      p.timestamp = new Date(p.created_at).toLocaleString();
-    }
-    res.json(posts);
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
+app.delete('/api/channels/:id', requireUser, requireAdmin, h(async (req, res) => {
+  const ch = await getChannel(req);
+  if (ch.kind !== 'group') throw new HttpError(400, 'Solo se pueden borrar grupos.');
+  if (ch.id === 'general') throw new HttpError(400, 'El grupo General no se puede borrar.');
+  await db.query('DELETE FROM channels WHERE id=?', [ch.id]);
+  broadcast({ type: 'channels' });
+  res.json({ ok: true });
+}));
 
-app.post('/api/posts', async (req, res) => {
-  try {
-    const d = getDb();
-    const b = req.body || {};
-    if (!b.caption || String(b.caption).trim().length < 3) return res.status(400).json({ error: 'caption minimo 3' });
-    const u = (await d.query('SELECT * FROM users WHERE id=$1', [Number(b.userId) || 1])).rows[0];
-    if (!u) return res.status(400).json({ error: 'usuario invalido' });
-    const r = await d.query(
-      'INSERT INTO posts (user_id,user_name,user_family,user_avatar,image_url,caption,tag) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
-      [u.id, u.name, u.family, u.avatar, escUrl(b.imageUrl) || 'https://images.unsplash.com/photo-1511895426328-dc8714191300?auto=format&fit=crop&w=800&q=80', esc(b.caption, 500), esc(b.tag) || 'Cotidiano']
-    );
-    res.status(201).json(r.rows[0]);
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
+app.post('/api/channels/dm', requireUser, h(async (req, res) => {
+  const peerId = Number((req.body || {}).userId);
+  if (!peerId || peerId === req.user.id) throw new HttpError(400, 'Miembro invalido.');
+  const peer = await db.one('SELECT id FROM users WHERE id=?', [peerId]);
+  if (!peer) throw new HttpError(404, 'Miembro no encontrado.');
+  const a = Math.min(peerId, req.user.id);
+  const b = Math.max(peerId, req.user.id);
+  const id = 'dm-' + a + '-' + b;
+  await db.query("INSERT IGNORE INTO channels (id, name, kind, icon) VALUES (?, 'Privado', 'direct', '')", [id]);
+  res.json({ id });
+}));
 
-app.post('/api/posts/:id/comments', async (req, res) => {
-  try {
-    const b = req.body || {};
-    if (!b.text || !String(b.text).trim()) return res.status(400).json({ error: 'texto requerido' });
-    const r = await getDb().query(
-      'INSERT INTO comments (post_id,user_name,text) VALUES ($1,$2,$3) RETURNING id,user_name AS "userName",text',
-      [Number(req.params.id), esc(b.userName).slice(0, 120) || 'Familiar', esc(b.text).slice(0, 300)]
-    );
-    res.status(201).json(r.rows[0]);
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
+app.get('/api/channels/:id/messages', requireUser, h(async (req, res) => {
+  const ch = await getChannel(req);
+  const after = Number(req.query.after) || 0;
+  const rows = await db.query(
+    `SELECT * FROM (
+       SELECT m.id, m.text, m.image, m.created_at, m.user_id, u.name, u.avatar
+         FROM messages m JOIN users u ON u.id = m.user_id
+        WHERE m.channel_id = ? AND m.id > ?
+        ORDER BY m.id DESC LIMIT 200
+     ) t ORDER BY id ASC`, [ch.id, after]);
+  res.json(rows.map((m) => ({
+    id: m.id, text: m.text, image: m.image, created_at: m.created_at,
+    author: { id: m.user_id, name: m.name, avatar: m.avatar }
+  })));
+}));
 
-app.post('/api/posts/:id/like', async (req, res) => {
-  try {
-    const d = getDb();
-    const postId = Number(req.params.id);
-    const userId = Number((req.body || {}).userId) || 1;
-    const ex = await d.query('SELECT 1 FROM likes WHERE post_id=$1 AND user_id=$2', [postId, userId]);
-    if (ex.rowCount > 0) {
-      await d.query('DELETE FROM likes WHERE post_id=$1 AND user_id=$2', [postId, userId]);
-      return res.json({ liked: false });
-    }
-    await d.query('INSERT INTO likes (post_id,user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [postId, userId]);
-    res.json({ liked: true });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-app.get('/api/channels', async (req, res) => {
-  try {
-    res.json((await getDb().query('SELECT * FROM channels ORDER BY id')).rows);
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
+app.post('/api/channels/:id/messages', requireUser, h(async (req, res) => {
+  const ch = await getChannel(req);
+  const b = req.body || {};
+  const text = str(b.text, 1000);
+  const image = str(b.image, 255);
+  if (!text && !image) throw new HttpError(400, 'Mensaje vacio.');
+  if (image && !/^\/img\/\d+$/.test(image)) throw new HttpError(400, 'Foto invalida.');
+  const r = await db.query('INSERT INTO messages (channel_id, user_id, text, image) VALUES (?,?,?,?)',
+    [ch.id, req.user.id, text, image]);
+  const payload = { type: 'message', channel: ch.id, id: r.insertId, by: req.user.id, name: req.user.name, text: text || '📷 Foto' };
+  const members = ch.kind === 'direct' ? dmMembers(ch.id) : null;
+  broadcast(payload, members ? (u) => members.includes(u.id) : null);
+  res.status(201).json({ id: r.insertId });
+}));
 
-app.post('/api/channels/dm', async (req, res) => {
-  // Crea el canal privado dm-A-B si no existe (solo lo ven esos dos).
-  try {
-    const b = req.body || {};
-    const id = String(b.id || '').slice(0, 40);
-    const m = /^dm-(\d+)-(\d+)$/.exec(id);
-    if (!m) return res.status(400).json({ error: 'canal invalido' });
-    const d = getDb();
-    const ex = await d.query('SELECT * FROM channels WHERE id=$1', [id]);
-    if (ex.rows[0]) return res.json(ex.rows[0]);
-    const peer = (await d.query('SELECT id,name,avatar FROM users WHERE id=$1', [Number(b.peerId)])).rows[0];
-    if (!peer) return res.status(404).json({ error: 'familiar no encontrado' });
-    const r = await d.query(
-      "INSERT INTO channels (id,name,subtitle,type,icon,color,avatar) VALUES ($1,$2,'Chat privado · solo ustedes dos','direct','','',$3) RETURNING *",
-      [id, peer.name, peer.avatar || '']
-    );
-    res.status(201).json(r.rows[0]);
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
+/* --------------------------------------------------- tiempo real (SSE) */
 
-app.get('/api/channels/:id/messages', async (req, res) => {
-  try {
-    let rows;
-    try {
-      rows = (await getDb().query('SELECT sender,text,image_url,created_at FROM messages WHERE channel_id=$1 ORDER BY id LIMIT 200', [req.params.id])).rows;
-    } catch (e) {
-      // Si la columna image_url aun no existe (DB vieja), lee sin ella.
-      rows = (await getDb().query('SELECT sender,text,created_at FROM messages WHERE channel_id=$1 ORDER BY id LIMIT 200', [req.params.id])).rows;
-    }
-    res.json(rows.map((m) => ({ sender: m.sender, text: m.text || '', imageUrl: m.image_url || '', time: new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })));
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
+const streams = new Set();
 
-app.post('/api/channels/:id/messages', async (req, res) => {
-  try {
-    const b = req.body || {};
-    const text = String(b.text || '').trim();
-    const imageUrl = String(b.imageUrl || '').slice(0, 350000);
-    if (!text && !imageUrl) return res.status(400).json({ error: 'texto o foto requerido' });
-    try {
-      await getDb().query('INSERT INTO messages (channel_id,sender,text,image_url) VALUES ($1,$2,$3,$4)', [req.params.id, esc(b.sender).slice(0, 120) || 'Familiar', esc(text).slice(0, 500), imageUrl]);
-    } catch (e) {
-      // DB vieja sin columna image_url: guarda como texto con marcador.
-      if (imageUrl && /image_url|column/i.test(e.message || '')) {
-        await getDb().query('INSERT INTO messages (channel_id,sender,text) VALUES ($1,$2,$3)', [req.params.id, esc(b.sender).slice(0, 120) || 'Familiar', (text ? esc(text).slice(0, 400) + ' ' : '') + '[foto]']);
-      } else if (!imageUrl) {
-        await getDb().query('INSERT INTO messages (channel_id,sender,text) VALUES ($1,$2,$3)', [req.params.id, esc(b.sender).slice(0, 120) || 'Familiar', esc(text).slice(0, 500)]);
-      } else throw e;
-    }
-    notifyChannel(req.params.id);
-    res.status(201).json({ ok: true });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// Presencia estilo WhatsApp: quien esta con la app abierta sale "en linea".
-// Memoria en el servidor (se pierde al redeploy, no pasa nada: se rellena solo).
-const presence = new Map(); // userId -> lastSeenMs
-app.post('/api/presence', async (req, res) => {
-  try {
-    const id = Number((req.body || {}).userId) || 0;
-    if (!id) return res.status(400).json({ error: 'userId requerido' });
-    presence.set(id, Date.now());
-    res.json({ ok: true });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-app.get('/api/presence', async (req, res) => {
-  try {
-    const now = Date.now();
-    const online = [];
-    presence.forEach((ts, id) => {
-      if (now - ts < 45000) online.push(id);
-      else presence.delete(id);
-    });
-    res.json({ online });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// Tiempo real simple con SSE: avisa a la PWA cuando hay mensaje nuevo.
-const sseClients = [];
-function notifyChannel(channelId) {
-  const payload = 'data: ' + JSON.stringify({ channel: channelId, at: Date.now() }) + '\n\n';
-  for (let i = sseClients.length - 1; i >= 0; i--) {
-    try { sseClients[i].res.write(payload); }
-    catch (e) { sseClients.splice(i, 1); }
+function broadcast(data, filter) {
+  const msg = 'data: ' + JSON.stringify(data) + '\n\n';
+  for (const s of streams) {
+    if (filter && !filter(s.user)) continue;
+    try { s.res.write(msg); } catch (e) { streams.delete(s); }
   }
 }
 
-app.get('/api/stream', (req, res) => {
+// EventSource no permite cabeceras, por eso el token va en la URL.
+app.get('/api/stream', h(async (req, res) => {
+  const user = await userFromToken(String(req.query.token || ''));
+  if (!user) return res.status(401).end();
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache',
@@ -505,29 +622,82 @@ app.get('/api/stream', (req, res) => {
     'X-Accel-Buffering': 'no'
   });
   res.write('retry: 5000\n\n');
-  const client = { res };
-  sseClients.push(client);
+  const s = { res, user: { id: user.id } };
+  streams.add(s);
+  broadcastOnline();
+  const ping = setInterval(() => res.write(': ping\n\n'), 25000);
   req.on('close', () => {
-    const i = sseClients.indexOf(client);
-    if (i > -1) sseClients.splice(i, 1);
+    clearInterval(ping);
+    streams.delete(s);
+    broadcastOnline();
   });
-});
-
-app.use(express.static(path.join(__dirname), {
-  setHeaders: function (res, filePath) {
-    if (filePath.endsWith('sw.js')) res.setHeader('Service-Worker-Allowed', '/');
-    if (filePath.endsWith('.webmanifest')) res.setHeader('Content-Type', 'application/manifest+json');
-  }
 }));
 
-app.use((req, res, next) => {
-  if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'not found' });
-  res.sendFile(path.join(__dirname, 'index.html'));
+function onlineIds() {
+  return [...new Set([...streams].map((s) => s.user.id))];
+}
+function broadcastOnline() {
+  broadcast({ type: 'online', ids: onlineIds() });
+}
+
+/* -------------------------------------------------------------- estatico */
+
+const PUBLIC = path.join(__dirname, 'public');
+app.use(express.static(PUBLIC, {
+  setHeaders(res, file) {
+    if (file.endsWith('sw.js')) res.setHeader('Cache-Control', 'no-cache');
+    if (file.endsWith('.webmanifest')) res.setHeader('Content-Type', 'application/manifest+json');
+  }
+}));
+app.use('/api', (req, res) => res.status(404).json({ error: 'No encontrado' }));
+app.use((req, res) => res.sendFile(path.join(PUBLIC, 'index.html')));
+
+/* ---------------------------------------------------------- arranque DB */
+
+function nextWeekday(weekday, hour, minute) {
+  const d = new Date();
+  d.setHours(hour, minute, 0, 0);
+  let add = (weekday - d.getDay() + 7) % 7;
+  if (add === 0 && d < new Date()) add = 7;
+  d.setDate(d.getDate() + add);
+  return d;
+}
+
+async function initDb() {
+  await db.ensureDatabase();
+  const schema = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
+  for (const stmt of schema.split(/;\s*\n/).map((s) => s.trim()).filter(Boolean)) {
+    await db.query(stmt);
+  }
+  const ch = await db.one('SELECT COUNT(*) AS n FROM channels');
+  if (Number(ch.n) === 0) {
+    await db.query(
+      `INSERT INTO channels (id, name, description, icon, kind) VALUES
+        ('general', 'General', 'Toda la congregacion', 'fa-church', 'group'),
+        ('jovenes', 'Jovenes', 'Ministerio de jovenes', 'fa-fire', 'group'),
+        ('alabanza', 'Alabanza', 'Musicos y coro', 'fa-music', 'group'),
+        ('damas', 'Damas', 'Ministerio de damas', 'fa-heart', 'group'),
+        ('varones', 'Varones', 'Ministerio de varones', 'fa-hands-holding', 'group'),
+        ('intercesion', 'Intercesion', 'Equipo de oracion', 'fa-hands-praying', 'group')`
+    );
+  }
+  const ev = await db.one('SELECT COUNT(*) AS n FROM events');
+  if (Number(ev.n) === 0) {
+    const seeds = [
+      ['Culto dominical', 'Adoracion, palabra y comunion. Trae a tu familia.', 'Templo principal', 'culto', nextWeekday(0, 11, 0)],
+      ['Estudio biblico', 'Estudio del libro de Juan.', 'Salon 2', 'reunion', nextWeekday(3, 19, 30)],
+      ['Reunion de jovenes', 'Alabanza, juegos y palabra.', 'Salon de jovenes', 'actividad', nextWeekday(5, 20, 0)]
+    ];
+    for (const s of seeds) {
+      await db.query('INSERT INTO events (title, description, place, kind, starts_at) VALUES (?,?,?,?,?)', s);
+    }
+  }
+}
+
+initDb().then(() => {
+  app.listen(PORT, '0.0.0.0', () => console.log(CHURCH_NAME + ' lista en http://localhost:' + PORT));
+}, (e) => {
+  console.error('No se pudo iniciar la base de datos:', e.message);
+  console.error('Revisa que MySQL este encendido y los datos de conexion en .env');
+  process.exit(1);
 });
-
-app.listen(PORT, HOST, () => console.log('MiFamilia API en ' + HOST + ':' + PORT));
-initDb().then(
-  () => console.log('DB lista'),
-  (e) => console.error('DB init fallo (app sigue arriba):', e.message)
-);
-

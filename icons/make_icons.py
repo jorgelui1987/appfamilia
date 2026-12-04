@@ -1,20 +1,37 @@
+"""Genera los iconos de la app (cruz dorada sobre azul). Uso: python icons/make_icons.py"""
+import os
 from PIL import Image, ImageDraw
 
-def make_icon(size, path, maskable=False):
-    pad = int(size * 0.12) if maskable else 0
-    img = Image.new("RGB", (size, size), "#0f172a")
-    d = ImageDraw.Draw(img)
-    s = size - pad * 2
-    x0, y0 = pad, pad
-    x1, y1 = pad + s, pad + s
-    d.rounded_rectangle([x0, y0, x1, y1], radius=int(s * 0.25), fill="#10b981")
-    cx, cy = size / 2, size / 2
-    r = s * 0.22
-    d.ellipse([cx - r, cy - r - s * 0.06, cx + r, cy + r - s * 0.06], fill="white")
-    d.polygon([(cx - r * 1.5, cy + s * 0.28), (cx - r * 0.6, cy - s * 0.02), (cx + r * 0.6, cy - s * 0.02), (cx + r * 1.5, cy + s * 0.28)], fill="white")
-    img.save(path)
-    print("OK", path)
+OUT = os.path.join(os.path.dirname(__file__), "..", "public", "icons")
+BLUE = "#172554"
+GOLD = "#fbbf24"
 
-make_icon(192, "icons/icon-192.png")
-make_icon(512, "icons/icon-512.png")
-make_icon(512, "icons/icon-maskable-512.png", maskable=True)
+
+def make_icon(size, name, maskable=False):
+    img = Image.new("RGB", (size, size), BLUE)
+    d = ImageDraw.Draw(img)
+    # En iconos "maskable" el dibujo debe quedar dentro de la zona segura (80%).
+    scale = 0.62 if maskable else 0.8
+    s = size * scale
+    cx, cy = size / 2, size / 2
+    if not maskable:
+        pad = size * 0.06
+        d.rounded_rectangle([pad, pad, size - pad, size - pad], radius=int(size * 0.22), fill=GOLD)
+        color = BLUE
+    else:
+        color = GOLD
+    w = s * 0.16  # grosor de la cruz
+    h = s * 0.78  # alto total
+    arm = s * 0.52  # ancho del brazo horizontal
+    top = cy - h / 2
+    d.rectangle([cx - w / 2, top, cx + w / 2, top + h], fill=color)
+    ay = top + h * 0.28
+    d.rectangle([cx - arm / 2, ay - w / 2, cx + arm / 2, ay + w / 2], fill=color)
+    os.makedirs(OUT, exist_ok=True)
+    img.save(os.path.join(OUT, name))
+    print("OK", name)
+
+
+make_icon(192, "icon-192.png")
+make_icon(512, "icon-512.png")
+make_icon(512, "icon-maskable-512.png", maskable=True)

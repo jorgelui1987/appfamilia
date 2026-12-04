@@ -1,51 +1,56 @@
 'use strict';
-const { Pool } = require('pg');
+/* Conexion a MySQL / MariaDB */
+const mysql = require('mysql2/promise');
 
-function buildUrlFromParts() {
-  const host = process.env.DB_HOST;
-  const port = process.env.DB_PORT || '5432';
-  const db = process.env.DB_DATABASE;
-  const user = process.env.DB_USERNAME;
-  const pass = process.env.DB_PASSWORD;
-  if (!host || !db || !user) return '';
-  // encodeURIComponent protege el @ y caracteres raros del password.
-  return 'postgresql://' + encodeURIComponent(user) + ':' + encodeURIComponent(pass || '') + '@' + host + ':' + port + '/' + db;
+const base = {
+  waitForConnections: true,
+  connectionLimit: 10,
+  charset: 'utf8mb4',
+  timezone: 'Z',
+  supportBigNumbers: true
+};
+
+function config() {
+  if (process.env.DATABASE_URL) return { ...base, uri: process.env.DATABASE_URL };
+  return {
+    ...base,
+    host: process.env.DB_HOST || '127.0.0.1',
+    port: Number(process.env.DB_PORT || 3306),
+    user: process.env.DB_USER || 'root',
+    password: process.env.DB_PASSWORD || '',
+    database: process.env.DB_NAME || 'mi_iglesia'
+  };
 }
 
-function effectiveUrl() {
-  if (process.env.DATABASE_URL) return process.env.DATABASE_URL;
-  return buildUrlFromParts();
+// Crea la base de datos si no existe (util en local con Laragon).
+async function ensureDatabase() {
+  const cfg = config();
+  if (cfg.uri) return;
+  const conn = await mysql.createConnection({
+    host: cfg.host, port: cfg.port, user: cfg.user, password: cfg.password
+  });
+  await conn.query('CREATE DATABASE IF NOT EXISTS `' + cfg.database.replace(/`/g, '') + '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
+  await conn.end();
 }
 
-function maskedUrl() {
-  const raw = effectiveUrl();
-  return raw.replace(/:\/\/([^:]+):([^@]*)@/i, '://$1:***@');
-}
-
-if (!effectiveUrl()) {
-  console.error('FALTA DB: ni DATABASE_URL ni DB_HOST/DB_DATABASE/DB_USERNAME estan configuradas');
-} else {
-  try {
-    const u = new URL(effectiveUrl());
-    console.log('DB config -> host:' + u.hostname + ' port:' + (u.port || '5432') + ' db:' + u.pathname.replace('/', '') + ' user:' + u.username);
-  } catch (e) {
-    console.error('DB URL mal formada:', e.message, '| valor (enmascarado):', maskedUrl());
+let pool = null;
+function getPool() {
+  if (!pool) {
+    pool = mysql.createPool(config());
+    // Todas las fechas se guardan en UTC.
+    pool.on('connection', (c) => c.query("SET time_zone = '+00:00'"));
   }
+  return pool;
 }
 
-const pool = new Pool({
-  connectionString: effectiveUrl() || undefined,
-  ssl: process.env.PGSSL === 'true' ? { rejectUnauthorized: false } : false,
-  connectionTimeoutMillis: 8000,
-  idleTimeoutMillis: 30000,
-  max: 10
-});
-
-pool.on('error', (err) => console.error('PG pool error:', err.code || '', err.message));
-pool.on('connect', () => console.log('PG pool: nueva conexion OK'));
-
-async function query(text, params) {
-  return pool.query(text, params);
+async function query(sql, params) {
+  const [rows] = await getPool().query(sql, params);
+  return rows;
 }
 
-module.exports = { pool, query, maskedUrl };
+async function one(sql, params) {
+  const rows = await query(sql, params);
+  return rows[0] || null;
+}
+
+module.exports = { ensureDatabase, getPool, query, one };
