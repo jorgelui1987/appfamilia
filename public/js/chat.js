@@ -38,6 +38,9 @@ App.chat = (function () {
     return '<span class="avatar bg-blue-900 text-amber-300" style="width:' + size + 'px;height:' + size + 'px"><i class="fa-solid ' + esc(ch.icon || 'fa-users') + '"></i></span>';
   }
 
+  // Pastores y Super Admin ven todos los grupos; el resto, General y el de su ministerio.
+  const seesAll = () => App.isSuper() || App.state.me.role === 'pastor';
+
   function renderList() {
     const q = search.toLowerCase();
     const list = channels.filter((c) => !q || c.name.toLowerCase().includes(q));
@@ -48,13 +51,19 @@ App.chat = (function () {
       const preview = c.last ? (c.kind === 'group' ? esc(c.last.name.split(' ')[0]) + ': ' : '') + esc(c.last.image && !c.last.text ? '📷 Foto' : c.last.text) : esc(c.description);
       return '<button type="button" data-channel="' + esc(c.id) + '" class="w-full flex items-center gap-3 px-3 py-3 text-left hover:bg-slate-50 ' +
         (current && current.id === c.id ? 'bg-blue-50' : '') + '">' + channelIcon(c, 44) +
-        '<span class="min-w-0 flex-1"><span class="flex justify-between gap-2"><span class="font-bold truncate">' + esc(c.name) + '</span>' +
+        '<span class="min-w-0 flex-1"><span class="flex justify-between gap-2"><span class="font-bold truncate">' + esc(c.name) +
+          (c.ministry && seesAll() ? ' <i class="fa-solid fa-lock text-[10px] text-slate-400" title="Solo ' + esc(c.ministry) + '"></i>' : '') + '</span>' +
         (c.last ? '<span class="text-[11px] shrink-0 ' + (unread ? 'text-emerald-600 font-bold' : 'text-slate-400') + '">' + time(c.last.at) + '</span>' : '') + '</span>' +
         '<span class="flex justify-between gap-2"><span class="text-sm text-slate-500 truncate">' + preview + '</span>' +
         (unread ? '<span class="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0 mt-1.5"></span>' : '') + '</span></span></button>';
     };
     let html = '';
     if (groups.length) html += '<p class="px-3 pt-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">Grupos</p>' + groups.map(item).join('');
+    if (!q && !seesAll()) {
+      const m = App.state.me.ministry;
+      html += '<p class="px-3 py-2 text-xs text-slate-400"><i class="fa-solid fa-circle-info mr-1"></i>' +
+        (m ? 'Ves los grupos de toda la iglesia y de tu ministerio (' + esc(m) + ').' : 'Cuando tu pastor te asigne un ministerio, aqui aparecera su grupo.') + '</p>';
+    }
     if (dms.length) html += '<p class="px-3 pt-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">Mensajes privados</p>' + dms.map(item).join('');
     // Al buscar, tambien muestra hermanos sin conversacion para escribirles.
     if (q) {
@@ -210,6 +219,8 @@ App.chat = (function () {
       (leader ? '<form id="group-form" class="bg-slate-50 rounded-2xl p-4 space-y-2"><p class="font-bold text-sm">Crear grupo</p>' +
         '<input name="name" maxlength="80" placeholder="Nombre del grupo (ej: Celula Norte)" class="field" aria-label="Nombre del grupo" />' +
         '<input name="description" maxlength="160" placeholder="Descripcion (opcional)" class="field" aria-label="Descripcion del grupo" />' +
+        '<label class="block"><span class="field-label">Quien puede verlo</span><select name="ministry" class="field">' +
+          App.MINISTRIES.map((m) => '<option value="' + esc(m) + '">' + (m ? 'Solo ministerio ' + esc(m) : 'Toda la iglesia') + '</option>').join('') + '</select></label>' +
         '<button type="submit" class="btn-primary w-full">Crear grupo</button></form>' : '') +
       '<div><p class="font-bold text-sm mb-2">Mensaje privado a...</p>' +
       '<input id="dm-search" type="search" placeholder="Buscar hermano..." class="field mb-2" aria-label="Buscar hermano" />' +
@@ -234,7 +245,7 @@ App.chat = (function () {
         if (gf) gf.addEventListener('submit', async (e) => {
           e.preventDefault();
           try {
-            const r = await App.api.post('/api/channels', { name: gf.elements.namedItem('name').value, description: gf.elements.description.value });
+            const r = await App.api.post('/api/channels', { name: gf.elements.namedItem('name').value, description: gf.elements.description.value, ministry: gf.elements.ministry.value });
             App.ui.closeModal();
             await loadChannels();
             open(r.id);

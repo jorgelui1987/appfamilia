@@ -98,6 +98,7 @@ CREATE TABLE IF NOT EXISTS channels (
   description VARCHAR(160) NOT NULL DEFAULT '',
   icon VARCHAR(40) NOT NULL DEFAULT 'fa-users',
   kind VARCHAR(20) NOT NULL DEFAULT 'group',
+  ministry VARCHAR(60) NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

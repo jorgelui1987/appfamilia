@@ -344,6 +344,7 @@ app.put('/api/me', requireUser, h(async (req, res) => {
   await db.query('UPDATE users SET name=?, ministry=?, birthdate=?, avatar=? WHERE id=?',
     [name, ministry, birthdate, avatar, req.user.id]);
   const user = await db.one('SELECT * FROM users WHERE id = ?', [req.user.id]);
+  if (ministry !== req.user.ministry) await refreshStreams(req.user.id);
   broadcast({ type: 'members' });
   res.json({ user: publicUser(user) });
 }));
@@ -414,6 +415,7 @@ app.put('/api/members/:id/access', requireUser, requireSuper, h(async (req, res)
   broadcast({ type: 'members' });
   await refreshStreams(t.id);
   broadcast({ type: 'me' }, (u) => u.id === t.id);
+  broadcast({ type: 'channels' }, (u) => u.id === t.id);
   res.json({ ok: true });
 }));
 
@@ -452,8 +454,10 @@ app.put('/api/members/:id/status', requireUser, requirePerm('miembros'), h(async
 app.put('/api/members/:id/ministry', requireUser, requirePerm('miembros'), h(async (req, res) => {
   const t = await targetMember(req);
   await db.query('UPDATE users SET ministry=? WHERE id=?', [str((req.body || {}).ministry, 60), t.id]);
+  await refreshStreams(t.id);
   broadcast({ type: 'members' });
   broadcast({ type: 'me' }, (u) => u.id === t.id);
+  broadcast({ type: 'channels' }, (u) => u.id === t.id);
   res.json({ ok: true });
 }));
 
@@ -762,9 +766,16 @@ function dmMembers(channelId) {
   return m ? [Number(m[1]), Number(m[2])] : null;
 }
 
+// Un grupo con ministerio solo lo ven los de ese ministerio, los pastores y el Super Admin.
+// Los grupos sin ministerio (General, etc.) son para todos.
+const seesAllGroups = (u) => isSuper(u) || u.role === 'pastor';
+function canSeeGroup(user, channel) {
+  return !channel.ministry || seesAllGroups(user) || channel.ministry === user.ministry;
+}
+
 function canAccessChannel(user, channel) {
   if (!channel) return false;
-  if (channel.kind === 'group') return true;
+  if (channel.kind === 'group') return canSeeGroup(user, channel);
   const ids = dmMembers(channel.id);
   return !!ids && ids.includes(user.id);
 }
@@ -783,7 +794,7 @@ app.get('/api/channels', requireUser, h(async (req, res) => {
        LEFT JOIN messages m ON m.id = (SELECT MAX(id) FROM messages WHERE channel_id = c.id)
        LEFT JOIN users u ON u.id = m.user_id
       WHERE c.kind = 'group' OR c.id LIKE ? OR c.id LIKE ?
-      ORDER BY (c.kind = 'group') DESC, COALESCE(m.id, 0) DESC, c.created_at`,
+      ORDER BY (c.kind = 'group') DESC, (c.id = 'general') DESC, COALESCE(m.id, 0) DESC, c.created_at`,
     ['dm-' + me + '-%', 'dm-%-' + me]
   );
   const peers = {};
@@ -793,8 +804,9 @@ app.get('/api/channels', requireUser, h(async (req, res) => {
   }
   const list = [];
   for (const c of rows) {
+    if (c.kind === 'group' && !canSeeGroup(req.user, c)) continue;
     const item = {
-      id: c.id, kind: c.kind, name: c.name, description: c.description, icon: c.icon, avatar: '',
+      id: c.id, kind: c.kind, name: c.name, description: c.description, icon: c.icon, avatar: '', ministry: c.ministry || '',
       last: c.last_id ? { id: c.last_id, text: c.last_text, image: !!c.last_image, at: c.last_at, name: c.last_name } : null
     };
     if (c.kind === 'direct') {
@@ -818,8 +830,8 @@ app.post('/api/channels', requireUser, requirePerm('grupos'), h(async (req, res)
   if (name.length < 3) throw new HttpError(400, 'Escribe el nombre del grupo.');
   const id = 'g-' + crypto.randomBytes(5).toString('hex');
   const icon = /^fa-[a-z0-9-]+$/.test(b.icon || '') ? b.icon : 'fa-users';
-  await db.query("INSERT INTO channels (id, name, description, icon, kind) VALUES (?,?,?,?, 'group')",
-    [id, name, str(b.description, 160), icon]);
+  await db.query("INSERT INTO channels (id, name, description, icon, kind, ministry) VALUES (?,?,?,?, 'group', ?)",
+    [id, name, str(b.description, 160), icon, str(b.ministry, 60)]);
   broadcast({ type: 'channels' });
   res.status(201).json({ id });
 }));
@@ -872,7 +884,7 @@ app.post('/api/channels/:id/messages', requireUser, h(async (req, res) => {
     [ch.id, req.user.id, text, image]);
   const payload = { type: 'message', channel: ch.id, id: r.insertId, by: req.user.id, name: req.user.name, text: text || '📷 Foto' };
   const members = ch.kind === 'direct' ? dmMembers(ch.id) : null;
-  broadcast(payload, members ? (u) => members.includes(u.id) : null);
+  broadcast(payload, members ? (u) => members.includes(u.id) : (u) => canSeeGroup(u, ch));
   res.status(201).json({ id: r.insertId });
 }));
 
@@ -922,7 +934,7 @@ function closeStreams(userId) {
 
 // Actualiza rol y permisos de las conexiones en vivo de alguien.
 async function refreshStreams(userId) {
-  const u = await db.one('SELECT role, perms FROM users WHERE id=?', [userId]);
+  const u = await db.one('SELECT role, perms, ministry FROM users WHERE id=?', [userId]);
   if (!u) return;
   for (const s of streams) if (s.user.id === userId) Object.assign(s.user, u);
 }
@@ -985,6 +997,12 @@ async function migrateUsers() {
   );
   if (!pcols.length) await db.query("ALTER TABLE prayers ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'aprobada'");
 
+  // Grupos de chat ligados a un ministerio.
+  const ccols = await db.query(
+    "SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'channels' AND COLUMN_NAME = 'ministry'"
+  );
+  if (!ccols.length) await db.query("ALTER TABLE channels ADD COLUMN ministry VARCHAR(60) NOT NULL DEFAULT ''");
+
   // Una sola vez: los pastores que ya existian reciben el permiso nuevo "fotos".
   if (!await db.one("SELECT k FROM app_meta WHERE k='perm_fotos'")) {
     const pastors = await db.query("SELECT id, perms FROM users WHERE role='pastor'");
@@ -1014,6 +1032,12 @@ async function initDb() {
         ('varones', 'Varones', 'Ministerio de varones', 'fa-hands-holding', 'group'),
         ('intercesion', 'Intercesion', 'Equipo de oracion', 'fa-hands-praying', 'group')`
     );
+  }
+  // Una sola vez: los grupos de ministerio quedan solo para los de ese ministerio.
+  if (!await db.one("SELECT k FROM app_meta WHERE k='chan_ministry'")) {
+    const map = { jovenes: 'Jovenes', alabanza: 'Alabanza', damas: 'Damas', varones: 'Varones', intercesion: 'Intercesion' };
+    for (const id of Object.keys(map)) await db.query("UPDATE channels SET ministry=? WHERE id=? AND ministry=''", [map[id], id]);
+    await db.query("INSERT INTO app_meta (k, v) VALUES ('chan_ministry', 'ok')");
   }
   const ev = await db.one('SELECT COUNT(*) AS n FROM events');
   if (Number(ev.n) === 0) {
