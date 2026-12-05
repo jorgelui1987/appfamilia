@@ -523,6 +523,62 @@ app.delete('/api/members/:id', requireUser, requirePerm('miembros'), h(async (re
   res.json({ ok: true });
 }));
 
+/* ---------------------------------------------------------------- stats */
+
+// Estadisticas de la iglesia (solo el Super Admin).
+app.get('/api/stats', requireUser, requireSuper, h(async (req, res) => {
+  const num = async (sql, params) => Number(((await db.one(sql, params)) || {}).n || 0);
+  const now = Date.now();
+  const d7 = new Date(now - 7 * 86400000);
+  const d30 = new Date(now - 30 * 86400000);
+  const users = await db.query('SELECT status, ministry, created_at FROM users');
+  const active = users.filter((u) => u.status === 'activo');
+
+  // Nuevos hermanos por mes (ultimos 6 meses, hora de la iglesia).
+  const monthKey = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: TZ }).slice(0, 7);
+  const months = [];
+  const base = new Date(new Date().toLocaleDateString('en-CA', { timeZone: TZ }).slice(0, 7) + '-15T12:00:00Z');
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(base); d.setUTCMonth(d.getUTCMonth() - i);
+    months.push({ key: d.toISOString().slice(0, 7), count: 0 });
+  }
+  for (const u of users) {
+    if (u.status === 'pendiente') continue;
+    const m = months.find((x) => x.key === monthKey(u.created_at));
+    if (m) m.count++;
+  }
+
+  const byMinistry = {};
+  for (const u of active) { const k = u.ministry || ''; byMinistry[k] = (byMinistry[k] || 0) + 1; }
+
+  // Asistencia de los ultimos 8 cultos con registro.
+  const cultos = await db.query(
+    "SELECT e.id, e.title, e.starts_at, (SELECT COUNT(*) FROM attendance a WHERE a.event_id = e.id) AS n " +
+    "FROM events e WHERE e.kind = 'culto' AND e.starts_at < UTC_TIMESTAMP() " +
+    'AND EXISTS(SELECT 1 FROM attendance a WHERE a.event_id = e.id) ORDER BY e.starts_at DESC LIMIT 8'
+  );
+
+  res.json({
+    members: {
+      active: active.length,
+      pending: users.filter((u) => u.status === 'pendiente').length,
+      suspended: users.filter((u) => u.status === 'suspendido').length,
+      new30: users.filter((u) => u.status !== 'pendiente' && new Date(u.created_at) >= d30).length
+    },
+    months,
+    ministries: Object.entries(byMinistry).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
+    attendance: cultos.reverse().map((c) => ({ id: c.id, title: c.title, starts_at: c.starts_at, count: Number(c.n) })),
+    activity: {
+      posts30: await num('SELECT COUNT(*) AS n FROM posts WHERE created_at >= ?', [d30]),
+      prayers30: await num('SELECT COUNT(*) AS n FROM prayers WHERE created_at >= ?', [d30]),
+      messages7: await num('SELECT COUNT(*) AS n FROM messages WHERE created_at >= ?', [d7]),
+      activeChat7: await num('SELECT COUNT(DISTINCT user_id) AS n FROM messages WHERE created_at >= ?', [d7])
+    },
+    push: await num('SELECT COUNT(DISTINCT user_id) AS n FROM push_subs'),
+    families: await num('SELECT COUNT(*) AS n FROM families')
+  });
+}));
+
 /* ------------------------------------------------------------- families */
 
 // Familias: agrupa a los hermanos de un mismo hogar y registra a los hijos sin cuenta.

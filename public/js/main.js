@@ -30,6 +30,7 @@ App.main = (function () {
     $('#me-avatar').innerHTML = avatar(user, 34);
     $('#me-name').textContent = user.name;
     $$('[data-perm]').forEach((el) => el.classList.toggle('hidden', !App.can(el.dataset.perm)));
+    $$('[data-super]').forEach((el) => el.classList.toggle('hidden', !App.isSuper()));
     App.home.refreshMe();
   }
 
@@ -259,7 +260,7 @@ App.main = (function () {
     App.devotional.init();
     App.live.init();
     App.polls.init();
-    App.gallery.init();
+    App.gallery.init(); App.stats.init();
     setupPwa();
 
     $$('[data-tab]').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
