@@ -240,6 +240,12 @@ app.post('/api/auth/send-code', h(async (req, res) => {
   if (await db.one('SELECT id FROM users WHERE phone = ?', [phone])) {
     throw new HttpError(409, 'Ese numero ya esta registrado. Inicia sesion.');
   }
+  await issueCode(req, phone);
+  res.json({ ok: true, phone });
+}));
+
+// Genera y envia un codigo por WhatsApp con limites contra abuso.
+async function issueCode(req, phone) {
   const now = Date.now();
   const hour = 60 * 60 * 1000;
   const ipSends = (codeIps.get(req.ip) || []).filter((t) => now - t < hour);
@@ -257,7 +263,38 @@ app.post('/api/auth/send-code', h(async (req, res) => {
   ipSends.push(now);
   codeIps.set(req.ip, ipSends);
   phoneCodes.set(phone, { hash: sha(phone + ':' + code), expires: now + 10 * 60 * 1000, attempts: 0, sends });
+}
+
+// Recuperar la contrasena: codigo por WhatsApp al numero registrado.
+app.post('/api/auth/reset-code', h(async (req, res) => {
+  if (!PHONE_VERIFY) throw new HttpError(400, 'La recuperacion por WhatsApp no esta activada. Pide una clave temporal a tu pastor.');
+  const b = req.body || {};
+  const phone = normPhone(b.prefix, b.phone);
+  if (!phone) throw new HttpError(400, 'Numero de telefono invalido.');
+  const user = await db.one('SELECT id, status FROM users WHERE phone = ?', [phone]);
+  if (!user) throw new HttpError(404, 'Ese numero no esta registrado.');
+  if (user.status === 'suspendido') throw new HttpError(403, 'Tu cuenta esta suspendida. Habla con tu pastor.');
+  await issueCode(req, phone);
   res.json({ ok: true, phone });
+}));
+
+app.post('/api/auth/reset', h(async (req, res) => {
+  if (!PHONE_VERIFY) throw new HttpError(400, 'La recuperacion por WhatsApp no esta activada.');
+  const b = req.body || {};
+  const phone = normPhone(b.prefix, b.phone);
+  const password = String(b.password || '');
+  if (password.length < 6) throw new HttpError(400, 'La contrasena debe tener al menos 6 caracteres.');
+  const user = phone ? await db.one('SELECT * FROM users WHERE phone = ?', [phone]) : null;
+  if (!user) throw new HttpError(404, 'Ese numero no esta registrado.');
+  checkPhoneCode(phone, str(b.code, 10));
+  phoneCodes.delete(phone);
+  await db.query('UPDATE users SET pass_hash=? WHERE id=?', [await bcrypt.hash(password, 10), user.id]);
+  // Cierra las sesiones viejas (por si alguien mas tenia la clave).
+  await db.query('DELETE FROM sessions WHERE user_id=?', [user.id]);
+  closeStreams(user.id);
+  if (user.status === 'suspendido') throw new HttpError(403, 'Tu cuenta esta suspendida. Habla con tu pastor.');
+  const token = await createSession(user.id);
+  res.json({ token, user: publicUser(user) });
 }));
 
 // Revisa el codigo enviado por WhatsApp (5 intentos, vence en 10 minutos).
