@@ -92,3 +92,8 @@ button:disabled { opacity: .6; cursor: not-allowed; }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+
+/* Biblia */
+.verse { transition: background-color .15s; }
+.verse:hover { background: #f1f5f9; }
+.verse-selected, .verse-selected:hover { background: #fef3c7; text-decoration: underline; text-decoration-color: #f59e0b; text-underline-offset: 4px; }

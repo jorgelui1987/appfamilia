@@ -31,6 +31,7 @@
 <script src="/js/agenda.js" defer></script>
 <script src="/js/sermons.js" defer></script>
 <script src="/js/members.js" defer></script>
+<script src="/js/bible.js" defer></script>
 <script src="/js/main.js" defer></script>
 </head>
 <body class="bg-slate-100 text-slate-800 font-sans antialiased">
@@ -106,6 +107,7 @@
       <nav class="hidden md:flex flex-1 justify-center gap-1" aria-label="Secciones">
         <button type="button" data-tab="inicio" class="nav-btn"><i class="fa-solid fa-house"></i>Inicio</button>
         <button type="button" data-tab="chat" class="nav-btn relative"><i class="fa-solid fa-comments"></i>Chat<span class="chat-badge badge hidden"></span></button>
+        <button type="button" data-tab="biblia" class="nav-btn"><i class="fa-solid fa-book-open"></i>Biblia</button>
         <button type="button" data-tab="oracion" class="nav-btn"><i class="fa-solid fa-hands-praying"></i>Oracion</button>
         <button type="button" data-tab="agenda" class="nav-btn"><i class="fa-solid fa-calendar-days"></i>Agenda</button>
         <button type="button" data-tab="predicas" class="nav-btn"><i class="fa-solid fa-book-bible"></i>Predicas</button>
@@ -188,6 +190,33 @@
       </div>
     </section>
 
+    <!-- BIBLIA -->
+    <section id="view-biblia" class="view hidden space-y-4 max-w-3xl mx-auto">
+      <div class="card p-3 sm:p-4 flex flex-wrap gap-2 items-center sticky top-16 z-10">
+        <div class="flex gap-2 flex-1 min-w-[14rem]">
+          <select id="bible-book" class="field flex-1 min-w-0" aria-label="Libro"></select>
+          <select id="bible-chapter" class="field w-20 shrink-0" aria-label="Capitulo"></select>
+        </div>
+        <div class="flex gap-1 ml-auto">
+          <button type="button" id="bible-prev" class="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-40" aria-label="Capitulo anterior"><i class="fa-solid fa-chevron-left"></i></button>
+          <button type="button" id="bible-next" class="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-40" aria-label="Capitulo siguiente"><i class="fa-solid fa-chevron-right"></i></button>
+          <button type="button" id="bible-smaller" class="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold" aria-label="Letra mas chica">A-</button>
+          <button type="button" id="bible-bigger" class="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-base font-bold" aria-label="Letra mas grande">A+</button>
+        </div>
+      </div>
+      <article id="bible-text" class="card p-6 sm:p-8"></article>
+      <p class="text-center text-xs text-slate-400">Reina-Valera 1909 · Toca un versiculo para seleccionarlo</p>
+      <div id="bible-bar" class="hidden fixed inset-x-0 bottom-20 md:bottom-6 z-30 justify-center px-3">
+        <div class="bg-blue-950 text-white rounded-2xl shadow-xl px-2 py-2 flex items-center gap-1 max-w-full">
+          <span id="bible-bar-ref" class="font-bold text-amber-300 text-sm px-2 truncate min-w-0"></span>
+          <button type="button" id="bible-copy" class="shrink-0 px-3 py-2 rounded-xl hover:bg-white/10 text-sm" title="Copiar"><i class="fa-solid fa-copy"></i><span class="hidden sm:inline ml-1">Copiar</span></button>
+          <button type="button" id="bible-share" class="shrink-0 px-3 py-2 rounded-xl hover:bg-white/10 text-sm" title="Compartir"><i class="fa-solid fa-share-nodes"></i><span class="hidden sm:inline ml-1">Compartir</span></button>
+          <button type="button" id="bible-post" class="shrink-0 px-3 py-2 rounded-xl bg-amber-400 text-blue-950 font-bold text-sm" title="Publicar en el muro"><i class="fa-solid fa-pen"></i><span class="ml-1">Publicar</span></button>
+          <button type="button" id="bible-clear" class="shrink-0 w-9 h-9 rounded-xl hover:bg-white/10" aria-label="Quitar seleccion"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+      </div>
+    </section>
+
     <!-- ORACION -->
     <section id="view-oracion" class="view hidden space-y-4">
       <div class="rounded-2xl p-6 text-white bg-gradient-to-r from-indigo-900 to-blue-800 shadow flex flex-wrap gap-4 items-center justify-between">
@@ -257,9 +286,10 @@
   </main>
 
   <!-- Navegacion movil -->
-  <nav class="md:hidden fixed bottom-0 inset-x-0 z-30 bg-blue-950/95 backdrop-blur text-blue-200 grid grid-cols-6" style="padding-bottom: env(safe-area-inset-bottom)" aria-label="Secciones">
+  <nav class="md:hidden fixed bottom-0 inset-x-0 z-30 bg-blue-950/95 backdrop-blur text-blue-200 grid grid-cols-7" style="padding-bottom: env(safe-area-inset-bottom)" aria-label="Secciones">
     <button type="button" data-tab="inicio" class="mob-btn"><i class="fa-solid fa-house"></i>Inicio</button>
     <button type="button" data-tab="chat" class="mob-btn relative"><i class="fa-solid fa-comments"></i>Chat<span class="chat-badge badge hidden"></span></button>
+    <button type="button" data-tab="biblia" class="mob-btn"><i class="fa-solid fa-book-open"></i>Biblia</button>
     <button type="button" data-tab="oracion" class="mob-btn"><i class="fa-solid fa-hands-praying"></i>Oracion</button>
     <button type="button" data-tab="agenda" class="mob-btn"><i class="fa-solid fa-calendar-days"></i>Agenda</button>
     <button type="button" data-tab="predicas" class="mob-btn"><i class="fa-solid fa-book-bible"></i>Predicas</button>

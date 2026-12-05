@@ -129,7 +129,7 @@ App.home = (function () {
     }
   }
 
-  function openComposer() {
+  function openComposer(prefill) {
     const leader = App.can('anuncios');
     // Solo pastores, Super Admin o quien tenga el permiso pueden subir fotos.
     const photos = App.can('fotos');
@@ -155,6 +155,7 @@ App.home = (function () {
         '</div></form>',
       (box) => {
         const form = $('#composer', box);
+        if (typeof prefill === 'string' && prefill) form.text.value = prefill;
         if (photos) $('#composer-photo', box).addEventListener('click', () => $('#composer-file', box).click());
         if (photos) $('#composer-file', box).addEventListener('change', async (e) => {
           const file = e.target.files[0];
@@ -229,5 +230,5 @@ App.home = (function () {
     $('#composer-avatar').innerHTML = avatar(App.state.me, 40);
   }
 
-  return { init, load, render, renderSidebar, refreshMe };
+  return { init, load, render, renderSidebar, refreshMe, openComposer };
 })();

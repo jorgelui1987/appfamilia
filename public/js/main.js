@@ -2,7 +2,7 @@
 /* Arranque: sesion, navegacion entre secciones y tiempo real. */
 App.main = (function () {
   const { $, $$, avatar, toast } = App.ui;
-  const TABS = ['inicio', 'chat', 'oracion', 'agenda', 'predicas', 'miembros'];
+  const TABS = ['inicio', 'chat', 'biblia', 'oracion', 'agenda', 'predicas', 'miembros'];
   let tab = 'inicio';
   let stream = null;
   let started = false;
@@ -17,6 +17,7 @@ App.main = (function () {
     if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
     window.scrollTo(0, 0);
     if (name === 'chat') App.chat.onVisible();
+    if (name === 'biblia') App.bible.show();
   }
 
   function setMe(user) {
@@ -187,6 +188,7 @@ App.main = (function () {
     App.agenda.init();
     App.sermons.init();
     App.members.init();
+    App.bible.init();
     setupPwa();
 
     $$('[data-tab]').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));

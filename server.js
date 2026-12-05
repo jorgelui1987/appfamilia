@@ -594,6 +594,41 @@ app.delete('/api/sermons/:id', requireUser, requirePerm('predicas'), h(async (re
   res.json({ ok: true });
 }));
 
+/* ---------------------------------------------------------------- biblia */
+
+// Reina-Valera 1909 (dominio publico) desde api.getbible.net.
+// Se guarda en memoria para no pedir el mismo capitulo dos veces.
+const bibleCache = new Map();
+app.get('/api/bible/:book/:chapter', requireUser, h(async (req, res) => {
+  const book = Number(req.params.book);
+  const chapter = Number(req.params.chapter);
+  if (!Number.isInteger(book) || book < 1 || book > 66 || !Number.isInteger(chapter) || chapter < 1 || chapter > 150) {
+    throw new HttpError(400, 'Libro o capitulo invalido.');
+  }
+  const key = book + '/' + chapter;
+  let data = bibleCache.get(key);
+  if (!data) {
+    let r;
+    try {
+      r = await fetch('https://api.getbible.net/v2/valera/' + book + '/' + chapter + '.json', { signal: AbortSignal.timeout(10000) });
+    } catch (e) {
+      throw new HttpError(502, 'No se pudo cargar la Biblia. Intenta de nuevo en un momento.');
+    }
+    if (r.status === 404) throw new HttpError(404, 'Ese capitulo no existe.');
+    if (!r.ok) throw new HttpError(502, 'No se pudo cargar la Biblia. Intenta de nuevo en un momento.');
+    const j = await r.json();
+    data = {
+      book: j.book_name,
+      chapter: j.chapter,
+      verses: (j.verses || []).map((v) => ({ n: v.verse, t: String(v.text || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim() }))
+    };
+    bibleCache.set(key, data);
+    if (bibleCache.size > 500) bibleCache.delete(bibleCache.keys().next().value);
+  }
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  res.json(data);
+}));
+
 /* ----------------------------------------------------------------- chat */
 
 function dmMembers(channelId) {

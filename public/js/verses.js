@@ -50,7 +50,10 @@ App.verses = (function () {
       '<p class="verse-text text-lg leading-relaxed">"' + esc(text) + '"</p>' +
       '<div class="mt-3 flex items-center justify-between gap-2">' +
       '<p class="font-bold text-amber-300">' + esc(ref) + '</p>' +
-      '<button type="button" id="verse-share" class="text-xs font-bold bg-white/10 hover:bg-white/20 rounded-lg px-3 py-1.5"><i class="fa-solid fa-share-nodes mr-1"></i>Compartir</button></div>';
+      '<div class="flex gap-1.5">' +
+      '<button type="button" id="verse-read" class="text-xs font-bold bg-white/10 hover:bg-white/20 rounded-lg px-3 py-1.5"><i class="fa-solid fa-book-open mr-1"></i>Leer</button>' +
+      '<button type="button" id="verse-share" class="text-xs font-bold bg-white/10 hover:bg-white/20 rounded-lg px-3 py-1.5"><i class="fa-solid fa-share-nodes mr-1"></i>Compartir</button></div></div>';
+    App.ui.$('#verse-read').addEventListener('click', () => App.bible.openRef(ref));
     App.ui.$('#verse-share').addEventListener('click', () => {
       const msg = '"' + text + '" — ' + ref;
       if (navigator.share) navigator.share({ text: msg }).catch(() => {});
