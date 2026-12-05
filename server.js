@@ -941,11 +941,23 @@ app.delete('/api/events/:id', requireUser, requirePerm('eventos'), h(async (req,
 /* -------------------------------------------------------------- sermons */
 
 app.get('/api/sermons', requireUser, h(async (req, res) => {
-  const rows = await db.query('SELECT * FROM sermons ORDER BY preached_on DESC, id DESC LIMIT 100');
+  const rows = await db.query(
+    'SELECT s.*, n.text AS my_note FROM sermons s LEFT JOIN sermon_notes n ON n.sermon_id = s.id AND n.user_id = ? ORDER BY s.preached_on DESC, s.id DESC LIMIT 100',
+    [req.user.id]);
   res.json(rows.map((s) => ({
     id: s.id, title: s.title, preacher: s.preacher, preached_on: s.preached_on,
-    bible_ref: s.bible_ref, youtube_id: s.youtube_id, notes: s.notes
+    bible_ref: s.bible_ref, youtube_id: s.youtube_id, notes: s.notes, myNote: s.my_note || ''
   })));
+}));
+
+// Apuntes personales de cada hermano sobre una predica (solo los ve el).
+app.put('/api/sermons/:id/note', requireUser, h(async (req, res) => {
+  const id = Number(req.params.id);
+  const text = String((req.body || {}).text || '').slice(0, 20000);
+  if (!await db.one('SELECT id FROM sermons WHERE id=?', [id])) throw new HttpError(404, 'Predica no encontrada.');
+  await db.query('DELETE FROM sermon_notes WHERE user_id=? AND sermon_id=?', [req.user.id, id]);
+  if (text.trim()) await db.query('INSERT INTO sermon_notes (user_id, sermon_id, text) VALUES (?,?,?)', [req.user.id, id, text]);
+  res.json({ ok: true });
 }));
 
 app.post('/api/sermons', requireUser, requirePerm('predicas'), h(async (req, res) => {

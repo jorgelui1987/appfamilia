@@ -44,6 +44,7 @@ App.prayers = (function () {
             (p.answered ? 'Reabrir' : '<i class="fa-solid fa-check mr-1"></i>Dios respondio') + '</button>' +
           '<button type="button" data-delete class="w-8 h-8 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50" aria-label="Eliminar peticion"><i class="fa-solid fa-trash text-sm"></i></button></span>' : '') +
       '</div>') +
+      (p.answered && p.canManage && p.status !== 'privada' ? '<button type="button" data-testimony class="mt-3 self-start text-sm font-bold px-3 py-2 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700"><i class="fa-solid fa-bullhorn mr-1"></i>Compartir testimonio en el muro</button>' : '') +
       (p.status === 'pendiente' && p.mine && !isAdmin() ? '<div class="mt-3 flex justify-end"><button type="button" data-delete class="text-xs font-bold text-slate-500 hover:text-rose-600"><i class="fa-solid fa-trash mr-1"></i>Retirar</button></div>' : '') +
       reviewButtons(p) +
       '</article>';
@@ -94,7 +95,12 @@ App.prayers = (function () {
         await App.api.put('/api/prayers/' + p.id + '/answered', { answered: !p.answered });
         p.answered = !p.answered;
         render();
-        if (p.answered) toast('Gloria a Dios! 🙌');
+        if (p.answered) {
+          toast('Gloria a Dios! 🙌');
+          if (p.status !== 'privada' && await App.ui.confirmDialog('Quieres contarle a la iglesia como Dios respondio? Se publicara como testimonio en el muro.', 'Escribir testimonio')) shareTestimony(p);
+        }
+      } else if (e.target.closest('[data-testimony]')) {
+        shareTestimony(p);
       } else if (e.target.closest('[data-approve]') || e.target.closest('[data-private]')) {
         const status = e.target.closest('[data-approve]') ? 'aprobada' : 'privada';
         await App.api.put('/api/prayers/' + p.id + '/status', { status });
@@ -113,6 +119,12 @@ App.prayers = (function () {
         render();
       }
     } catch (err) { toast(err.message, 'error'); }
+  }
+
+  // Abre el formulario del muro con el testimonio ya empezado.
+  function shareTestimony(p) {
+    App.main.go('inicio');
+    App.home.openComposer('🙌 Dios respondio!\n\nHabiamos orado por: "' + p.text + '"\n\n');
   }
 
   function openNew() {

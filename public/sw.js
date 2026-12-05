@@ -1,6 +1,6 @@
 'use strict';
 /* Service worker: permite instalar la app y abrirla aunque falle la red. */
-const CACHE = 'mi-iglesia-v13';
+const CACHE = 'mi-iglesia-v14';
 const CORE = [
   '/', '/index.html', '/manifest.webmanifest', '/css/styles.css',
   '/js/ui.js', '/js/api.js', '/js/verses.js', '/js/auth.js', '/js/home.js', '/js/chat.js',

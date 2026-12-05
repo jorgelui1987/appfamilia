@@ -23,7 +23,9 @@ App.sermons = (function () {
         '<h3 class="font-bold text-lg leading-tight">' + esc(s.title) + '</h3>' +
         '<p class="text-sm text-slate-500 mt-1">' + [s.preacher && '<i class="fa-solid fa-user mr-1"></i>' + esc(s.preacher), s.preached_on && fmtDate(s.preached_on)].filter(Boolean).join(' · ') + '</p>' +
         (s.bible_ref ? '<p class="mt-2 inline-flex self-start text-xs font-bold px-2 py-1 rounded-full bg-amber-100 text-amber-800"><i class="fa-solid fa-book-open mr-1"></i>' + esc(s.bible_ref) + '</p>' : '') +
-        (s.notes ? '<details class="mt-3 text-sm"><summary class="cursor-pointer font-bold text-blue-800">Ver notas</summary><p class="mt-2 whitespace-pre-wrap">' + linkify(s.notes) + '</p></details>' : '') +
+        (s.notes ? '<details class="mt-3 text-sm"><summary class="cursor-pointer font-bold text-blue-800">Ver notas del predicador</summary><p class="mt-2 whitespace-pre-wrap">' + linkify(s.notes) + '</p></details>' : '') +
+        '<button type="button" data-mynote class="mt-3 self-start text-sm font-bold px-3 py-2 rounded-xl ' + (s.myNote ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700 hover:bg-slate-200') + '">' +
+          '<i class="fa-solid fa-pen-to-square mr-1"></i>' + (s.myNote ? 'Mis apuntes' : 'Tomar apuntes') + '</button>' +
         (App.can('predicas') ? '<button type="button" data-delete class="mt-auto pt-3 self-end text-xs font-bold text-slate-400 hover:text-rose-600"><i class="fa-solid fa-trash mr-1"></i>Eliminar</button>' : '') +
       '</div></article>';
   }
@@ -43,6 +45,38 @@ App.sermons = (function () {
     } catch (e) { toast(e.message, 'error'); }
   }
 
+  // Apuntes personales: se guardan solos mientras escribes.
+  function openNote(s) {
+    let timer = null;
+    let saved = s.myNote;
+    App.ui.openModal(App.ui.modalHeader('Mis apuntes', 'fa-pen-to-square') +
+      '<div class="p-5 space-y-3"><p class="text-sm font-bold">' + esc(s.title) + '</p>' +
+      '<textarea id="note-text" rows="12" maxlength="20000" class="field font-serif text-[16px] leading-relaxed" placeholder="Escribe lo que Dios te habla en esta predica...">' + esc(s.myNote) + '</textarea>' +
+      '<p id="note-status" class="text-xs text-slate-400"><i class="fa-solid fa-lock mr-1"></i>Solo tu puedes ver estos apuntes.</p></div>',
+      (box) => {
+        const ta = $('#note-text', box);
+        const status = $('#note-status', box);
+        const save = async () => {
+          const text = ta.value;
+          if (text === saved) { status.innerHTML = '<i class="fa-solid fa-check text-emerald-600 mr-1"></i>Guardado'; return; }
+          try {
+            await App.api.put('/api/sermons/' + s.id + '/note', { text });
+            saved = text;
+            s.myNote = text.trim() ? text : '';
+            status.innerHTML = '<i class="fa-solid fa-check text-emerald-600 mr-1"></i>Guardado';
+            render();
+          } catch (err) { status.textContent = err.message; }
+        };
+        ta.addEventListener('input', () => {
+          status.textContent = 'Escribiendo...';
+          clearTimeout(timer);
+          timer = setTimeout(save, 800);
+        });
+        ta.addEventListener('blur', save);
+        setTimeout(() => ta.focus(), 50);
+      });
+  }
+
   async function onClick(e) {
     const card = e.target.closest('[data-sermon]');
     if (!card) return;
@@ -50,6 +84,8 @@ App.sermons = (function () {
     if (e.target.closest('[data-play]')) {
       const btn = e.target.closest('[data-play]');
       btn.outerHTML = '<iframe class="w-full aspect-video" src="https://www.youtube-nocookie.com/embed/' + esc(s.youtube_id) + '?autoplay=1" title="' + esc(s.title) + '" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>';
+    } else if (e.target.closest('[data-mynote]')) {
+      openNote(s);
     } else if (e.target.closest('[data-delete]')) {
       if (!await App.ui.confirmDialog('Eliminar la predica "' + s.title + '"?', 'Eliminar')) return;
       try {
