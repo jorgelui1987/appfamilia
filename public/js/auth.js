@@ -43,10 +43,8 @@ App.auth = (function () {
       f.reset();
       avatarUrl = '';
       resetAvatarButton();
-      if (mode === 'register') {
-        toast(r.user.role === 'admin'
-          ? 'Bienvenido! Eres el primer usuario, quedaste como administrador.'
-          : 'Bienvenido a la familia de ' + App.state.churchName + '!');
+      if (mode === 'register' && r.user.role === 'superadmin') {
+        toast('Bienvenido! Eres el primer usuario: quedaste como Super Admin.');
       }
       App.main.start(r.user);
     } catch (err) {

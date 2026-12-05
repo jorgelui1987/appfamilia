@@ -89,6 +89,17 @@
   </div>
 </div>
 
+<!-- ===================== ESPERANDO APROBACION ===================== -->
+<div id="pending-screen" class="hidden min-h-screen items-center justify-center p-4 bg-gradient-to-br from-blue-950 via-blue-900 to-indigo-900">
+  <div class="w-full max-w-sm bg-white rounded-3xl shadow-2xl p-7 text-center">
+    <div class="mx-auto w-16 h-16 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center text-2xl"><i class="fa-solid fa-hourglass-half"></i></div>
+    <h1 class="mt-4 text-xl font-extrabold">Gracias por registrarte, <span id="pending-name"></span></h1>
+    <p class="mt-2 text-sm text-slate-600">Tu cuenta esta <b>esperando la aprobacion</b> de un pastor. Apenas te aprueben podras entrar; esta pantalla se actualiza sola.</p>
+    <p class="mt-4 text-sm font-serif italic text-slate-500">"Mirad cuan bueno y cuan delicioso es habitar los hermanos juntos en armonia." — Salmos 133:1</p>
+    <button type="button" id="pending-logout" class="mt-6 btn-ghost border border-slate-200 w-full"><i class="fa-solid fa-right-from-bracket"></i>Cerrar sesion</button>
+  </div>
+</div>
+
 <!-- ============================ APLICACION ============================ -->
 <div id="app" class="hidden min-h-screen flex flex-col">
   <header class="bg-blue-950 text-white sticky top-0 z-30 shadow-lg">
@@ -104,7 +115,7 @@
         <button type="button" data-tab="oracion" class="nav-btn"><i class="fa-solid fa-hands-praying"></i>Oracion</button>
         <button type="button" data-tab="agenda" class="nav-btn"><i class="fa-solid fa-calendar-days"></i>Agenda</button>
         <button type="button" data-tab="predicas" class="nav-btn"><i class="fa-solid fa-book-bible"></i>Predicas</button>
-        <button type="button" data-tab="miembros" class="nav-btn"><i class="fa-solid fa-people-group"></i>Miembros</button>
+        <button type="button" data-tab="miembros" class="nav-btn relative"><i class="fa-solid fa-people-group"></i>Miembros<span class="pending-badge badge hidden"></span></button>
       </nav>
       <button type="button" id="install-btn" class="hidden text-xs font-bold px-3 py-2 rounded-xl bg-amber-400 text-blue-950"><i class="fa-solid fa-download mr-1"></i>Instalar</button>
       <button type="button" id="me-btn" class="flex items-center gap-2 rounded-full hover:bg-white/10 p-1 pr-2" aria-label="Mi perfil">
@@ -207,7 +218,7 @@
           <h2 class="text-xl font-extrabold">Agenda de la iglesia</h2>
           <p class="text-sm text-slate-500">Cultos, actividades y cumpleanos</p>
         </div>
-        <button type="button" id="event-new" class="btn-primary leader-only hidden"><i class="fa-solid fa-plus mr-1"></i>Nuevo evento</button>
+        <button type="button" id="event-new" data-perm="eventos" class="btn-primary hidden"><i class="fa-solid fa-plus mr-1"></i>Nuevo evento</button>
       </div>
       <div class="grid lg:grid-cols-3 gap-6">
         <div id="events" class="lg:col-span-2 space-y-6 min-w-0"></div>
@@ -227,7 +238,7 @@
         </div>
         <div class="flex gap-2 items-center">
           <input id="sermon-search" type="search" placeholder="Buscar..." class="field w-40 sm:w-56" />
-          <button type="button" id="sermon-new" class="btn-primary leader-only hidden"><i class="fa-solid fa-plus mr-1"></i>Agregar</button>
+          <button type="button" id="sermon-new" data-perm="predicas" class="btn-primary hidden"><i class="fa-solid fa-plus mr-1"></i>Agregar</button>
         </div>
       </div>
       <div id="sermons" class="grid md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
@@ -246,6 +257,7 @@
           <button type="button" id="invite-btn" class="btn-primary"><i class="fa-solid fa-user-plus mr-1"></i>Invitar</button>
         </div>
       </div>
+      <div id="pending-members" class="hidden"></div>
       <div id="members" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
     </section>
   </main>
@@ -257,7 +269,7 @@
     <button type="button" data-tab="oracion" class="mob-btn"><i class="fa-solid fa-hands-praying"></i>Oracion</button>
     <button type="button" data-tab="agenda" class="mob-btn"><i class="fa-solid fa-calendar-days"></i>Agenda</button>
     <button type="button" data-tab="predicas" class="mob-btn"><i class="fa-solid fa-book-bible"></i>Predicas</button>
-    <button type="button" data-tab="miembros" class="mob-btn"><i class="fa-solid fa-people-group"></i>Miembros</button>
+    <button type="button" data-tab="miembros" class="mob-btn relative"><i class="fa-solid fa-people-group"></i>Miembros<span class="pending-badge badge hidden"></span></button>
   </nav>
 </div>
 

@@ -1,12 +1,14 @@
 'use strict';
-/* Miembros: directorio, perfil propio, invitaciones y herramientas del admin. */
+/* Miembros: directorio, solicitudes pendientes, perfil propio, invitaciones,
+   herramientas pastorales y panel de permisos del Super Admin. */
 App.members = (function () {
-  const { $, esc, avatar, toast, setBusy } = App.ui;
+  const { $, esc, avatar, toast, setBusy, timeAgo } = App.ui;
   let search = '';
   let ministry = '';
+  let all = [];
 
   const ROLE_BADGE = {
-    admin: 'bg-rose-100 text-rose-700',
+    superadmin: 'bg-rose-100 text-rose-700',
     pastor: 'bg-amber-100 text-amber-800',
     lider: 'bg-indigo-100 text-indigo-700',
     miembro: 'bg-slate-100 text-slate-600'
@@ -14,47 +16,102 @@ App.members = (function () {
 
   async function load() {
     try {
-      App.state.members = await App.api.get('/api/members');
+      all = await App.api.get('/api/members');
+      // El resto de la app solo usa a los miembros activos.
+      App.state.members = all.filter((m) => m.status === 'activo');
       render();
       App.agenda.renderBirthdays();
       App.home.renderSidebar();
     } catch (e) { toast(e.message, 'error'); }
   }
 
+  const findMember = (id) => all.find((x) => x.id === id);
+
+  // Puede administrar a esta persona? (nunca al Super Admin ni a si mismo;
+  // a un pastor solo lo gestiona el Super Admin).
+  function canManage(m) {
+    if (m.id === App.state.me.id || m.role === 'superadmin') return false;
+    if (App.isSuper()) return true;
+    return App.can('miembros') && m.role !== 'pastor';
+  }
+
+  function renderPending() {
+    const pending = all.filter((m) => m.status === 'pendiente');
+    App.ui.$$('.pending-badge').forEach((b) => {
+      b.textContent = pending.length;
+      b.classList.toggle('hidden', !pending.length);
+    });
+    const box = $('#pending-members');
+    box.classList.toggle('hidden', !pending.length);
+    box.innerHTML = '<div class="card p-5 border-amber-300 bg-amber-50/50">' +
+      '<h3 class="font-extrabold mb-3"><i class="fa-solid fa-user-clock text-amber-500 mr-2"></i>Solicitudes para unirse (' + pending.length + ')</h3>' +
+      '<div class="space-y-3">' + pending.map((m) =>
+        '<div class="flex flex-wrap items-center gap-3 bg-white rounded-2xl p-3 border border-amber-200" data-member="' + m.id + '">' + avatar(m, 44) +
+        '<div class="min-w-0 flex-1"><p class="font-bold truncate">' + esc(m.name) + '</p>' +
+        '<p class="text-xs text-slate-500">' + esc(m.phone) + (m.ministry ? ' · ' + esc(m.ministry) : '') + (m.created_at ? ' · ' + timeAgo(m.created_at) : '') + '</p></div>' +
+        '<div class="flex gap-2"><button type="button" data-approve class="btn-primary bg-emerald-600 hover:bg-emerald-700 py-2"><i class="fa-solid fa-check"></i>Aprobar</button>' +
+        '<button type="button" data-reject class="btn-ghost border border-slate-200 py-2 text-rose-600">Rechazar</button></div></div>'
+      ).join('') + '</div></div>';
+  }
+
   function render() {
+    renderPending();
     const q = search.toLowerCase();
-    const list = App.state.members.filter((m) =>
+    const list = all.filter((m) => m.status !== 'pendiente' &&
       (!q || m.name.toLowerCase().includes(q)) && (!ministry || m.ministry === ministry));
-    $('#members-count').textContent = App.state.members.length + (App.state.members.length === 1 ? ' hermano registrado' : ' hermanos registrados');
+    const active = App.state.members.length;
+    $('#members-count').textContent = active + (active === 1 ? ' hermano registrado' : ' hermanos registrados');
     $('#members').innerHTML = list.length ? list.map((m) => {
       const me = m.id === App.state.me.id;
       const online = App.state.online.has(m.id);
-      return '<article class="card p-4 flex items-center gap-3" data-member="' + m.id + '">' +
+      const suspended = m.status === 'suspendido';
+      return '<article class="card p-4 flex items-center gap-3 ' + (suspended ? 'opacity-60' : '') + '" data-member="' + m.id + '">' +
         '<span class="relative inline-flex">' + avatar(m, 52) +
           (online ? '<span class="absolute bottom-0.5 right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-white" title="En linea"></span>' : '') + '</span>' +
         '<div class="min-w-0 flex-1"><p class="font-bold truncate">' + esc(m.name) + (me ? ' <span class="text-xs text-slate-400">(tu)</span>' : '') + '</p>' +
           '<div class="flex flex-wrap gap-1 mt-1">' +
-            (m.role !== 'miembro' ? '<span class="text-[11px] font-bold px-2 py-0.5 rounded-full ' + ROLE_BADGE[m.role] + '">' + App.ROLE_LABELS[m.role] + '</span>' : '') +
+            (m.role !== 'miembro' ? '<span class="text-[11px] font-bold px-2 py-0.5 rounded-full ' + ROLE_BADGE[m.role] + '">' +
+              (m.role === 'superadmin' ? '<i class="fa-solid fa-crown mr-1"></i>' : '') + App.ROLE_LABELS[m.role] + '</span>' : '') +
+            (suspended ? '<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-white">Suspendido</span>' : '') +
             (m.ministry ? '<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-800">' + esc(m.ministry) + '</span>' : '') +
           '</div>' +
           (m.phone && !me ? '<a href="tel:' + esc(m.phone) + '" class="text-xs text-slate-500 hover:underline">' + esc(m.phone) + '</a>' : '') +
         '</div>' +
         (me ? '<button type="button" data-profile class="btn-ghost text-xs">Editar</button>' :
           '<div class="flex gap-1">' +
-            '<button type="button" data-message class="w-10 h-10 rounded-full bg-blue-50 text-blue-800 hover:bg-blue-100" aria-label="Enviar mensaje a ' + esc(m.name) + '"><i class="fa-solid fa-comment"></i></button>' +
-            (App.state.me.role === 'admin' ? '<button type="button" data-admin class="w-10 h-10 rounded-full text-slate-500 hover:bg-slate-100" aria-label="Administrar a ' + esc(m.name) + '"><i class="fa-solid fa-ellipsis-vertical"></i></button>' : '') +
+            (!suspended ? '<button type="button" data-message class="w-10 h-10 rounded-full bg-blue-50 text-blue-800 hover:bg-blue-100" aria-label="Enviar mensaje a ' + esc(m.name) + '"><i class="fa-solid fa-comment"></i></button>' : '') +
+            (canManage(m) ? '<button type="button" data-admin class="w-10 h-10 rounded-full text-slate-500 hover:bg-slate-100" aria-label="Administrar a ' + esc(m.name) + '"><i class="fa-solid fa-ellipsis-vertical"></i></button>' : '') +
           '</div>') +
         '</article>';
     }).join('') : App.ui.empty('fa-users', 'No se encontraron hermanos.');
   }
 
-  function onClick(e) {
+  async function setStatus(m, status, okMsg) {
+    try {
+      await App.api.put('/api/members/' + m.id + '/status', { status });
+      toast(okMsg);
+      load();
+      return true;
+    } catch (err) { toast(err.message, 'error'); return false; }
+  }
+
+  async function onClick(e) {
     const card = e.target.closest('[data-member]');
     if (!card) return;
-    const m = App.state.members.find((x) => x.id === Number(card.dataset.member));
+    const m = findMember(Number(card.dataset.member));
+    if (!m) return;
     if (e.target.closest('[data-message]')) App.chat.openDirect(m.id);
     else if (e.target.closest('[data-profile]')) openProfile();
     else if (e.target.closest('[data-admin]')) openAdmin(m);
+    else if (e.target.closest('[data-approve]')) setStatus(m, 'activo', m.name + ' ya es parte de la comunidad');
+    else if (e.target.closest('[data-reject]')) {
+      if (!await App.ui.confirmDialog('Rechazar la solicitud de ' + m.name + '? Se borrara su registro.', 'Rechazar')) return;
+      try {
+        await App.api.del('/api/members/' + m.id);
+        toast('Solicitud rechazada');
+        load();
+      } catch (err) { toast(err.message, 'error'); }
+    }
   }
 
   /* ---- perfil propio ---- */
@@ -76,6 +133,10 @@ App.members = (function () {
           '</div>' +
           '<button type="submit" class="btn-primary w-full">Guardar cambios</button>' +
         '</form>' +
+        (me.role !== 'superadmin' && me.perms && me.perms.length
+          ? '<div class="bg-blue-50 rounded-2xl p-4"><p class="font-bold text-sm mb-2"><i class="fa-solid fa-key text-amber-500 mr-1"></i>Mis permisos</p><ul class="text-sm space-y-1">' +
+            App.PERMS.filter((p) => me.perms.includes(p[0])).map((p) => '<li><i class="fa-solid ' + p[1] + ' w-5 text-blue-800"></i>' + p[2] + '</li>').join('') + '</ul></div>'
+          : '') +
         '<details class="bg-slate-50 rounded-2xl p-4"><summary class="font-bold text-sm cursor-pointer">Cambiar contrasena</summary>' +
           '<form id="password-form" class="space-y-2 mt-3">' +
             '<input name="current" type="password" autocomplete="current-password" placeholder="Contrasena actual" class="field" aria-label="Contrasena actual" />' +
@@ -132,32 +193,63 @@ App.members = (function () {
     );
   }
 
-  /* ---- herramientas del administrador ---- */
+  /* ---- administrar a un miembro ---- */
+  function accessSection(m) {
+    const roles = ['miembro', 'lider', 'pastor'].map((v) =>
+      '<option value="' + v + '"' + (v === m.role ? ' selected' : '') + '>' + App.ROLE_LABELS[v] + '</option>').join('');
+    const perms = m.perms || [];
+    return '<form id="access-form" class="rounded-2xl p-4 space-y-3 border-2 border-rose-100 bg-rose-50/40">' +
+      '<p class="font-extrabold text-sm"><i class="fa-solid fa-crown text-rose-500 mr-1"></i>Rol y permisos <span class="font-normal text-slate-500">(solo Super Admin)</span></p>' +
+      '<label class="block"><span class="field-label">Rol</span><select name="role" class="field">' + roles + '</select></label>' +
+      '<p class="text-xs text-slate-500">Al cambiar el rol se marcan sus permisos tipicos. Despues puedes ajustar cada uno.</p>' +
+      '<div class="space-y-1">' + App.PERMS.map(([key, icon, label]) =>
+        '<label class="flex items-center gap-3 p-2 rounded-xl hover:bg-white cursor-pointer">' +
+        '<input type="checkbox" name="perm" value="' + key + '" class="w-4 h-4"' + (perms.includes(key) ? ' checked' : '') + ' />' +
+        '<i class="fa-solid ' + icon + ' w-5 text-center text-blue-800"></i><span class="text-sm">' + label + '</span></label>').join('') + '</div>' +
+      '<button type="submit" class="btn-primary w-full">Guardar rol y permisos</button></form>';
+  }
+
   function openAdmin(m) {
-    const roles = Object.entries(App.ROLE_LABELS).map(([v, l]) =>
-      '<option value="' + v + '"' + (v === m.role ? ' selected' : '') + '>' + l + '</option>').join('');
+    const superView = App.isSuper();
+    const suspended = m.status === 'suspendido';
     App.ui.openModal(
       App.ui.modalHeader('Administrar miembro', 'fa-user-gear') +
       '<div class="p-5 space-y-4">' +
-        '<div class="flex items-center gap-3">' + avatar(m, 52) + '<div><p class="font-bold">' + esc(m.name) + '</p><p class="text-sm text-slate-500">' + esc(m.phone) + '</p></div></div>' +
-        '<form id="role-form" class="bg-slate-50 rounded-2xl p-4 space-y-2"><label class="block"><span class="field-label">Rol</span><select name="role" class="field">' + roles + '</select></label>' +
-          '<p class="text-xs text-slate-500">Lideres y pastores pueden publicar anuncios, eventos y predicas. Pastores ven telefonos y gestionan peticiones. El administrador gestiona miembros.</p>' +
-          '<button type="submit" class="btn-primary w-full">Guardar rol</button></form>' +
+        '<div class="flex items-center gap-3">' + avatar(m, 52) + '<div><p class="font-bold">' + esc(m.name) + '</p>' +
+          '<p class="text-sm text-slate-500">' + App.ROLE_LABELS[m.role] + ' · ' + esc(m.phone) + '</p></div></div>' +
+        (superView ? accessSection(m) : '') +
+        '<div class="bg-slate-50 rounded-2xl p-4 space-y-2">' +
+          '<p class="font-bold text-sm">' + (suspended ? 'Esta cuenta esta suspendida' : 'Suspender cuenta') + '</p>' +
+          '<p class="text-xs text-slate-500">' + (suspended ? 'No puede entrar a la app hasta que la reactives.' : 'No podra entrar a la app, pero no se borra nada.') + '</p>' +
+          '<button type="button" id="toggle-status" class="btn-primary w-full ' + (suspended ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-slate-800 hover:bg-slate-900') + '">' +
+            (suspended ? '<i class="fa-solid fa-user-check"></i>Reactivar' : '<i class="fa-solid fa-user-lock"></i>Suspender') + '</button></div>' +
         '<form id="reset-form" class="bg-slate-50 rounded-2xl p-4 space-y-2"><label class="block"><span class="field-label">Clave temporal (si olvido su contrasena)</span>' +
           '<input name="password" type="text" minlength="6" autocomplete="off" class="field" placeholder="Ej: iglesia2026" /></label>' +
           '<button type="submit" class="btn-primary w-full">Asignar clave temporal</button></form>' +
+        (superView && !suspended ? '<button type="button" id="transfer-btn" class="w-full btn-ghost border border-rose-200 text-rose-700 hover:bg-rose-50"><i class="fa-solid fa-crown"></i>Traspasar el cargo de Super Admin</button>' : '') +
         '<button type="button" id="remove-member" class="w-full btn-ghost text-rose-600 hover:bg-rose-50"><i class="fa-solid fa-user-xmark"></i>Eliminar de la app</button>' +
       '</div>',
       (box) => {
-        const rf = $('#role-form', box);
-        rf.addEventListener('submit', async (e) => {
-          e.preventDefault();
-          try {
-            await App.api.put('/api/members/' + m.id + '/role', { role: rf.elements.role.value });
-            toast('Rol actualizado');
-            App.ui.closeModal();
-            load();
-          } catch (err) { toast(err.message, 'error'); }
+        const af = $('#access-form', box);
+        if (af) {
+          af.elements.role.addEventListener('change', (e) => {
+            const preset = App.ROLE_PERMS[e.target.value] || [];
+            af.querySelectorAll('[name=perm]').forEach((c) => { c.checked = preset.includes(c.value); });
+          });
+          af.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const perms = [...af.querySelectorAll('[name=perm]:checked')].map((c) => c.value);
+            try {
+              await App.api.put('/api/members/' + m.id + '/access', { role: af.elements.role.value, perms });
+              toast('Rol y permisos de ' + m.name + ' actualizados');
+              App.ui.closeModal();
+              load();
+            } catch (err) { toast(err.message, 'error'); }
+          });
+        }
+        $('#toggle-status', box).addEventListener('click', async () => {
+          if (!suspended && !await App.ui.confirmDialog('Suspender a ' + m.name + '? No podra entrar hasta que lo reactives.', 'Suspender')) return;
+          if (await setStatus(m, suspended ? 'activo' : 'suspendido', suspended ? m.name + ' fue reactivado' : m.name + ' fue suspendido')) App.ui.closeModal();
         });
         const pf = $('#reset-form', box);
         pf.addEventListener('submit', async (e) => {
@@ -173,6 +265,8 @@ App.members = (function () {
               '<a target="_blank" rel="noopener" href="https://wa.me/' + esc(m.phone.replace(/\D/g, '')) + '?text=' + encodeURIComponent(text) + '" class="btn-primary w-full bg-[#25D366] hover:bg-[#1ebe5b]"><i class="fa-brands fa-whatsapp"></i>Enviar por WhatsApp</a></div>');
           } catch (err) { toast(err.message, 'error'); }
         });
+        const tb = $('#transfer-btn', box);
+        if (tb) tb.addEventListener('click', () => openTransfer(m));
         $('#remove-member', box).addEventListener('click', async () => {
           if (!await App.ui.confirmDialog('Eliminar a ' + m.name + '? Se borraran sus publicaciones y mensajes.', 'Eliminar')) return;
           try {
@@ -185,12 +279,36 @@ App.members = (function () {
     );
   }
 
+  function openTransfer(m) {
+    App.ui.openModal(
+      App.ui.modalHeader('Traspasar Super Admin', 'fa-crown') +
+      '<form id="transfer-form" class="p-5 space-y-3">' +
+        '<p class="text-sm"><b>' + esc(m.name) + '</b> pasara a ser el Super Admin y tu quedaras como <b>Pastor</b> con todos los permisos pastorales. Solo puede haber un Super Admin.</p>' +
+        '<label class="block"><span class="field-label">Confirma con tu contrasena</span><input name="password" type="password" autocomplete="current-password" class="field" /></label>' +
+        '<div class="flex justify-end gap-2"><button type="button" class="btn-ghost" data-close-modal>Cancelar</button>' +
+        '<button type="submit" class="btn-primary bg-rose-600 hover:bg-rose-700">Traspasar cargo</button></div></form>',
+      (box) => {
+        const f = $('#transfer-form', box);
+        f.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          try {
+            await App.api.post('/api/members/' + m.id + '/transfer', { password: f.elements.password.value });
+            App.ui.closeModal();
+            toast(m.name + ' ahora es el Super Admin');
+            await App.main.refreshMe();
+            load();
+          } catch (err) { toast(err.message, 'error'); }
+        });
+      }
+    );
+  }
+
   function openInvite() {
     const link = location.origin + '/?invitacion=1';
     const text = 'Te invito a unirte a la app de ' + App.state.churchName + ' para recibir anuncios, pedir oracion y conversar con los hermanos: ' + link;
     App.ui.openModal(
       App.ui.modalHeader('Invitar a un hermano', 'fa-user-plus') +
-      '<div class="p-5 space-y-3"><p class="text-sm text-slate-600">Comparte este enlace. Al abrirlo podra registrarse con su numero de telefono.</p>' +
+      '<div class="p-5 space-y-3"><p class="text-sm text-slate-600">Comparte este enlace. Al registrarse, un pastor debe aprobar su cuenta.</p>' +
       '<div class="bg-slate-100 rounded-xl p-3 text-sm break-all font-mono">' + esc(link) + '</div>' +
       '<div class="grid grid-cols-2 gap-2"><button type="button" id="copy-link" class="btn-ghost border border-slate-200"><i class="fa-solid fa-copy"></i>Copiar</button>' +
       '<a target="_blank" rel="noopener" href="https://wa.me/?text=' + encodeURIComponent(text) + '" class="btn-primary bg-[#25D366] hover:bg-[#1ebe5b]"><i class="fa-brands fa-whatsapp"></i>WhatsApp</a></div></div>',
@@ -204,6 +322,7 @@ App.members = (function () {
 
   function init() {
     $('#members').addEventListener('click', onClick);
+    $('#pending-members').addEventListener('click', onClick);
     $('#member-search').addEventListener('input', (e) => { search = e.target.value; render(); });
     $('#member-ministry').innerHTML = App.ui.ministryOptions('', 'Todos los ministerios');
     $('#member-ministry').addEventListener('change', (e) => { ministry = e.target.value; render(); });

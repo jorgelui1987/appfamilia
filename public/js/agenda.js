@@ -42,7 +42,7 @@ App.agenda = (function () {
         (e.description ? '<p class="text-sm mt-2 whitespace-pre-wrap">' + esc(e.description) + '</p>' : '') +
         '<div class="mt-3 flex gap-2">' +
           '<button type="button" data-share class="text-xs font-bold text-blue-800 hover:underline"><i class="fa-solid fa-share-nodes mr-1"></i>Invitar a alguien</button>' +
-          (App.ui.isLeader() ? '<button type="button" data-delete class="ml-auto text-xs font-bold text-slate-400 hover:text-rose-600"><i class="fa-solid fa-trash mr-1"></i>Eliminar</button>' : '') +
+          (App.can('eventos') ? '<button type="button" data-delete class="ml-auto text-xs font-bold text-slate-400 hover:text-rose-600"><i class="fa-solid fa-trash mr-1"></i>Eliminar</button>' : '') +
         '</div>' +
       '</div></article>';
   }

@@ -24,6 +24,11 @@ App.api = (function () {
       setToken('');
       if (App.main) App.main.showAuth();
     }
+    // La cuenta dejo de estar activa mientras usaba la app.
+    if (res.status === 403 && data.status && App.main) {
+      if (data.status === 'pendiente') App.main.showPending(App.state.me);
+      else { setToken(''); location.href = '/'; }
+    }
     if (!res.ok) throw new Error(data.error || 'Error ' + res.status);
     return data;
   }

@@ -146,7 +146,7 @@ App.chat = (function () {
     $('#chat-head-icon').innerHTML = channelIcon(ch, 40);
     $('#chat-head-name').textContent = ch.name;
     updateHeadSub();
-    $('#chat-delete').classList.toggle('hidden', !(ch.kind === 'group' && ch.id !== 'general' && App.state.me.role === 'admin'));
+    $('#chat-delete').classList.toggle('hidden', !(ch.kind === 'group' && ch.id !== 'general' && App.can('grupos')));
     $('#chat-messages').innerHTML = '<div class="h-full flex items-center justify-center text-slate-400"><i class="fa-solid fa-spinner fa-spin text-2xl"></i></div>';
     renderList();
     try {
@@ -202,7 +202,7 @@ App.chat = (function () {
   }
 
   function openNew() {
-    const leader = App.ui.isLeader();
+    const leader = App.can('grupos');
     const people = App.state.members.filter((m) => m.id !== App.state.me.id);
     App.ui.openModal(
       App.ui.modalHeader('Nuevo chat', 'fa-comments') +

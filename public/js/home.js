@@ -14,14 +14,17 @@ App.home = (function () {
   };
 
   function canDelete(p) {
-    return p.author.id === App.state.me.id || App.ui.isLeader();
+    return p.author.id === App.state.me.id || App.can('moderar');
   }
 
   function commentHtml(c) {
     return '<div class="flex gap-2">' + avatar(c.author, 28) +
       '<div class="bg-slate-100 rounded-2xl px-3 py-2 min-w-0"><p class="text-xs font-bold">' + esc(c.author.name) +
       ' <span class="font-normal text-slate-400">· ' + timeAgo(c.created_at) + '</span></p>' +
-      '<p class="text-sm break-words">' + linkify(c.text) + '</p></div></div>';
+      '<p class="text-sm break-words">' + linkify(c.text) + '</p></div>' +
+      (c.author.id === App.state.me.id || App.can('moderar')
+        ? '<button type="button" data-delete-comment="' + c.id + '" class="self-center w-7 h-7 rounded-full text-slate-300 hover:text-rose-600 hover:bg-rose-50" aria-label="Borrar comentario"><i class="fa-solid fa-xmark text-xs"></i></button>'
+        : '') + '</div>';
   }
 
   function postHtml(p) {
@@ -84,6 +87,14 @@ App.home = (function () {
       if (!r) return;
       Object.assign(p, r);
       render();
+    } else if (e.target.closest('[data-delete-comment]')) {
+      const id = Number(e.target.closest('[data-delete-comment]').dataset.deleteComment);
+      if (!await App.ui.confirmDialog('Borrar este comentario?', 'Borrar')) return;
+      try {
+        await App.api.del('/api/comments/' + id);
+        p.comments = p.comments.filter((c) => c.id !== id);
+        render();
+      } catch (err) { toast(err.message, 'error'); }
     } else if (e.target.closest('[data-expand]')) {
       p.expanded = true;
       render();
@@ -109,8 +120,8 @@ App.home = (function () {
     if (!p || !text) return;
     input.disabled = true;
     try {
-      await App.api.post('/api/posts/' + p.id + '/comments', { text });
-      p.comments.push({ id: Date.now(), text, created_at: new Date().toISOString(), author: App.state.me });
+      const r = await App.api.post('/api/posts/' + p.id + '/comments', { text });
+      p.comments.push({ id: r.id, text, created_at: new Date().toISOString(), author: App.state.me });
       render();
     } catch (err) {
       toast(err.message, 'error');
@@ -119,7 +130,7 @@ App.home = (function () {
   }
 
   function openComposer() {
-    const leader = App.ui.isLeader();
+    const leader = App.can('anuncios');
     let image = '';
     App.ui.openModal(
       App.ui.modalHeader('Nueva publicacion', 'fa-pen-to-square') +

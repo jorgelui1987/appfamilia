@@ -9,16 +9,18 @@ App privada para la congregacion (se instala en el celular como una app).
 - **Predicas**: videos de YouTube con cita biblica y notas.
 - **Miembros**: directorio, filtro por ministerio, invitacion por WhatsApp y herramientas del administrador.
 
-## Roles
+## Super Admin, roles y permisos
 
-| Rol | Que puede hacer |
+- **Super Admin (uno solo):** la primera persona que se registra. Tiene todo y es el **unico** que asigna roles y permisos. Puede traspasar el cargo a otra persona (confirmando con su contrasena); el anterior queda como pastor.
+- **Registros con aprobacion:** quien se registra queda "en espera" hasta que un pastor (o el Super Admin) lo aprueba.
+
+| Rol | Permisos por defecto |
 |---|---|
-| Miembro | Publicar testimonios y fotos, chatear, pedir oracion |
-| Lider | Ademas: anuncios, eventos, predicas, crear grupos de chat, borrar publicaciones |
-| Pastor | Ademas: ver telefonos y gestionar todas las peticiones de oracion |
-| Administrador | Ademas: cambiar roles, asignar claves temporales, eliminar miembros y grupos |
+| Pastor | Todos: anuncios, eventos, predicas, grupos, moderar el muro, peticiones de oracion, ver telefonos, aprobar/suspender/gestionar miembros |
+| Lider | Anuncios, eventos, predicas y grupos de chat |
+| Miembro | Ninguno extra: publica testimonios y fotos, chatea y pide oracion |
 
-**La primera persona que se registra queda como administrador.**
+El Super Admin puede dar o quitar cualquier permiso a cualquier persona (Miembros → ⋮ → Rol y permisos). Un pastor no puede gestionar a otro pastor ni al Super Admin.
 
 ## Correr en tu PC (Laragon)
 

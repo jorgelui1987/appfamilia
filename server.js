@@ -24,10 +24,23 @@ app.use((req, res, next) => {
 
 /* ---------------------------------------------------------------- utils */
 
-const ROLES = ['miembro', 'lider', 'pastor', 'admin'];
-const isLeader = (u) => ['lider', 'pastor', 'admin'].includes(u.role);
-const isAdmin = (u) => u.role === 'admin';
-const isPastoral = (u) => ['pastor', 'admin'].includes(u.role);
+/* Roles y permisos.
+   - superadmin: uno solo. Tiene todo y es el unico que asigna roles y permisos.
+   - pastor / lider / miembro: arrancan con los permisos de su rol y el
+     Super Admin puede dar o quitar permisos persona por persona. */
+const ROLES = ['miembro', 'lider', 'pastor'];
+const PERMS = ['anuncios', 'eventos', 'predicas', 'grupos', 'moderar', 'oracion', 'telefonos', 'miembros'];
+const ROLE_PERMS = {
+  pastor: PERMS.slice(),
+  lider: ['anuncios', 'eventos', 'predicas', 'grupos'],
+  miembro: []
+};
+const isSuper = (u) => u.role === 'superadmin';
+function permsOf(u) {
+  if (isSuper(u)) return PERMS.slice();
+  return String(u.perms || '').split(',').filter((p) => PERMS.includes(p));
+}
+const can = (u, perm) => isSuper(u) || permsOf(u).includes(perm);
 
 function str(v, max) {
   return String(v == null ? '' : v).trim().slice(0, max || 1000);
@@ -65,7 +78,8 @@ const h = (fn) => (req, res) => {
 function publicUser(u) {
   return {
     id: u.id, name: u.name, avatar: u.avatar, ministry: u.ministry,
-    role: u.role, birthdate: u.birthdate, phone: u.phone
+    role: u.role, birthdate: u.birthdate, phone: u.phone,
+    status: u.status, perms: permsOf(u)
   };
 }
 
@@ -90,6 +104,11 @@ function requireUser(req, res, next) {
   const token = header.startsWith('Bearer ') ? header.slice(7) : '';
   userFromToken(token).then((u) => {
     if (!u) return res.status(401).json({ error: 'Sesion expirada. Vuelve a entrar.' });
+    // Quien espera aprobacion solo puede ver su perfil o cerrar sesion.
+    const allowed = ['/api/me', '/api/auth/logout'];
+    if (u.status !== 'activo' && !allowed.includes(req.originalUrl.split('?')[0])) {
+      return res.status(403).json({ error: 'Tu cuenta aun no esta aprobada.', status: u.status });
+    }
     req.user = u;
     req.token = token;
     next();
@@ -99,14 +118,32 @@ function requireUser(req, res, next) {
   });
 }
 
-function requireLeader(req, res, next) {
-  if (!isLeader(req.user)) return res.status(403).json({ error: 'Solo lideres o pastores pueden hacer esto.' });
+const PERM_NAMES = {
+  anuncios: 'publicar anuncios', eventos: 'gestionar eventos', predicas: 'gestionar predicas',
+  grupos: 'gestionar grupos de chat', moderar: 'moderar el muro', oracion: 'gestionar peticiones de oracion',
+  telefonos: 'ver telefonos', miembros: 'gestionar miembros'
+};
+function requirePerm(perm) {
+  return (req, res, next) => {
+    if (!can(req.user, perm)) return res.status(403).json({ error: 'No tienes permiso para ' + PERM_NAMES[perm] + '. Pidelo al Super Admin.' });
+    next();
+  };
+}
+
+function requireSuper(req, res, next) {
+  if (!isSuper(req.user)) return res.status(403).json({ error: 'Solo el Super Admin puede hacer esto.' });
   next();
 }
 
-function requireAdmin(req, res, next) {
-  if (!isAdmin(req.user)) return res.status(403).json({ error: 'Solo el administrador puede hacer esto.' });
-  next();
+// Para acciones sobre otro miembro: nunca sobre el Super Admin ni sobre uno mismo.
+async function targetMember(req) {
+  const id = Number(req.params.id);
+  const t = await db.one('SELECT * FROM users WHERE id=?', [id]);
+  if (!t) throw new HttpError(404, 'Miembro no encontrado.');
+  if (t.id === req.user.id) throw new HttpError(400, 'No puedes hacer esto con tu propia cuenta.');
+  if (isSuper(t)) throw new HttpError(403, 'No se puede modificar al Super Admin.');
+  if (t.role === 'pastor' && !isSuper(req.user)) throw new HttpError(403, 'Solo el Super Admin puede gestionar a un pastor.');
+  return t;
 }
 
 // Freno simple contra adivinar claves: 8 intentos fallidos por IP cada 15 min.
@@ -127,14 +164,24 @@ app.get('/api/config', (req, res) => res.json({ churchName: CHURCH_NAME }));
 
 app.get('/api/health', (req, res) => {
   if (dbReady) return res.json({ ok: true, db: 'up' });
-  res.status(503).json({ ok: false, db: 'down', error: dbError, connection: db.describe() });
+  res.status(503).json({ ok: false, db: 'down', error: dbError, connection: db.describe(), hint: dbHint() });
 });
 
 // Mientras la base de datos no responde, la API avisa en vez de caerse.
 app.use('/api', (req, res, next) => {
   if (dbReady) return next();
-  res.status(503).json({ error: 'El servidor no puede conectarse a la base de datos. Revisa /api/health. Detalle: ' + dbError });
+  res.status(503).json({ error: 'El servidor no puede conectarse a la base de datos (' + db.describe() + '). Detalle: ' + dbError + '. ' + dbHint() });
 });
+
+// Consejo segun el tipo de error de conexion.
+function dbHint() {
+  if (/ETIMEDOUT|EHOSTUNREACH/.test(dbError)) return 'Ese host/puerto no responde: usa el "Internal Host" de tu base MySQL y el puerto 3306, y revisa que la base este encendida.';
+  if (/ENOTFOUND|EAI_AGAIN/.test(dbError)) return 'Ese nombre de host no existe: copia exactamente el "Internal Host" de tu base MySQL.';
+  if (/ECONNREFUSED/.test(dbError)) return 'El host existe pero no hay MySQL en ese puerto: revisa el puerto (normalmente 3306) y que la base este encendida.';
+  if (/ER_ACCESS_DENIED/.test(dbError)) return 'Usuario o contrasena de la base incorrectos.';
+  if (/ER_BAD_DB_ERROR/.test(dbError)) return 'La base de datos indicada no existe: crea la base o corrige su nombre.';
+  return '';
+}
 
 app.post('/api/auth/register', h(async (req, res) => {
   const b = req.body || {};
@@ -154,17 +201,18 @@ app.post('/api/auth/register', h(async (req, res) => {
   if (await db.one('SELECT id FROM users WHERE phone = ?', [phone])) {
     throw new HttpError(409, 'Ese numero ya esta registrado. Inicia sesion.');
   }
-  // La primera persona en registrarse queda como administrador.
+  // La primera persona en registrarse es el Super Admin.
+  // Los demas quedan en espera hasta que un pastor (o el Super Admin) los apruebe.
   const count = (await db.one('SELECT COUNT(*) AS n FROM users')).n;
-  const role = Number(count) === 0 ? 'admin' : 'miembro';
+  const first = Number(count) === 0;
   const hash = await bcrypt.hash(password, 10);
   const r = await db.query(
-    'INSERT INTO users (name, phone, pass_hash, avatar, birthdate, ministry, role) VALUES (?,?,?,?,?,?,?)',
-    [name, phone, hash, avatar, birthdate, ministry, role]
+    'INSERT INTO users (name, phone, pass_hash, avatar, birthdate, ministry, role, perms, status) VALUES (?,?,?,?,?,?,?,?,?)',
+    [name, phone, hash, avatar, birthdate, ministry, first ? 'superadmin' : 'miembro', '', first ? 'activo' : 'pendiente']
   );
   const user = await db.one('SELECT * FROM users WHERE id = ?', [r.insertId]);
   const token = await createSession(user.id);
-  broadcast({ type: 'members' });
+  if (!first) broadcast({ type: 'pending', name }, (u) => can(u, 'miembros'));
   res.status(201).json({ token, user: publicUser(user) });
 }));
 
@@ -180,6 +228,7 @@ app.post('/api/auth/login', h(async (req, res) => {
     throw new HttpError(401, 'Numero o contrasena incorrectos.');
   }
   failedLogins.delete(ip);
+  if (user.status === 'suspendido') throw new HttpError(403, 'Tu cuenta esta suspendida. Habla con tu pastor.');
   const token = await createSession(user.id);
   res.json({ token, user: publicUser(user) });
 }));
@@ -230,7 +279,7 @@ app.post('/api/images', h(async (req, res) => {
   if (!m) throw new HttpError(400, 'Formato de imagen no valido (usa JPG, PNG o WEBP).');
   const buf = Buffer.from(m[2], 'base64');
   if (buf.length > 4 * 1024 * 1024) throw new HttpError(413, 'La imagen pesa demasiado (max 4 MB).');
-  if (!user && buf.length > 400 * 1024) throw new HttpError(413, 'La foto de perfil pesa demasiado.');
+  if ((!user || user.status !== 'activo') && buf.length > 400 * 1024) throw new HttpError(413, 'La foto de perfil pesa demasiado.');
   const r = await db.query('INSERT INTO images (user_id, mime, data) VALUES (?,?,?)', [user ? user.id : null, m[1], buf]);
   res.status(201).json({ url: '/img/' + r.insertId });
 }));
@@ -246,42 +295,81 @@ app.get('/img/:id', h(async (req, res) => {
 /* -------------------------------------------------------------- members */
 
 app.get('/api/members', requireUser, h(async (req, res) => {
-  const rows = await db.query('SELECT id, name, avatar, ministry, role, birthdate, phone, created_at FROM users ORDER BY name');
-  const seePhones = isPastoral(req.user);
-  res.json(rows.map((u) => ({
-    id: u.id, name: u.name, avatar: u.avatar, ministry: u.ministry, role: u.role,
+  const rows = await db.query('SELECT id, name, avatar, ministry, role, perms, status, birthdate, phone, created_at FROM users ORDER BY name');
+  const seePhones = can(req.user, 'telefonos');
+  const manager = can(req.user, 'miembros');
+  // Los pendientes y suspendidos solo los ve quien gestiona miembros.
+  res.json(rows.filter((u) => u.status === 'activo' || manager).map((u) => ({
+    id: u.id, name: u.name, avatar: u.avatar, ministry: u.ministry, role: u.role, status: u.status,
     // Para el resto solo se comparte dia y mes del cumpleanos.
     birthday: u.birthdate ? u.birthdate.slice(5) : '',
-    phone: seePhones || u.id === req.user.id ? u.phone : ''
+    phone: seePhones || manager || u.id === req.user.id ? u.phone : '',
+    perms: isSuper(req.user) ? permsOf(u) : undefined,
+    created_at: manager ? u.created_at : undefined
   })));
 }));
 
-app.put('/api/members/:id/role', requireUser, requireAdmin, h(async (req, res) => {
-  const id = Number(req.params.id);
-  const role = String((req.body || {}).role || '');
-  if (!ROLES.includes(role)) throw new HttpError(400, 'Rol invalido.');
-  if (id === req.user.id && role !== 'admin') {
-    const admins = (await db.one("SELECT COUNT(*) AS n FROM users WHERE role='admin'")).n;
-    if (Number(admins) <= 1) throw new HttpError(400, 'Debe quedar al menos un administrador.');
-  }
-  await db.query('UPDATE users SET role=? WHERE id=?', [role, id]);
+// Solo el Super Admin: rol y permisos de cada persona.
+app.put('/api/members/:id/access', requireUser, requireSuper, h(async (req, res) => {
+  const t = await targetMember(req);
+  const b = req.body || {};
+  const role = ROLES.includes(b.role) ? b.role : t.role;
+  // Si cambia el rol sin enviar permisos, toma los del rol.
+  const perms = Array.isArray(b.perms)
+    ? b.perms.filter((p) => PERMS.includes(p))
+    : (role !== t.role ? ROLE_PERMS[role] : permsOf(t));
+  await db.query('UPDATE users SET role=?, perms=? WHERE id=?', [role, perms.join(','), t.id]);
   broadcast({ type: 'members' });
+  await refreshStreams(t.id);
+  broadcast({ type: 'me' }, (u) => u.id === t.id);
   res.json({ ok: true });
 }));
 
-app.post('/api/members/:id/reset-password', requireUser, requireAdmin, h(async (req, res) => {
-  const id = Number(req.params.id);
+// Solo el Super Admin: traspasa el cargo. El anterior queda como pastor.
+app.post('/api/members/:id/transfer', requireUser, requireSuper, h(async (req, res) => {
+  const t = await targetMember(req);
+  if (t.status !== 'activo') throw new HttpError(400, 'El nuevo Super Admin debe tener la cuenta activa.');
+  const ok = await bcrypt.compare(String((req.body || {}).password || ''), req.user.pass_hash);
+  if (!ok) throw new HttpError(400, 'Confirma con tu contrasena.');
+  await db.query("UPDATE users SET role='superadmin', perms='' WHERE id=?", [t.id]);
+  await db.query("UPDATE users SET role='pastor', perms=? WHERE id=?", [ROLE_PERMS.pastor.join(','), req.user.id]);
+  broadcast({ type: 'members' });
+  await refreshStreams(t.id);
+  await refreshStreams(req.user.id);
+  broadcast({ type: 'me' }, (u) => u.id === t.id || u.id === req.user.id);
+  res.json({ ok: true });
+}));
+
+// Aprobar, suspender o reactivar (pastores con permiso "miembros").
+app.put('/api/members/:id/status', requireUser, requirePerm('miembros'), h(async (req, res) => {
+  const t = await targetMember(req);
+  const status = String((req.body || {}).status || '');
+  if (!['activo', 'suspendido'].includes(status)) throw new HttpError(400, 'Estado invalido.');
+  await db.query('UPDATE users SET status=? WHERE id=?', [status, t.id]);
+  if (status === 'suspendido') {
+    await db.query('DELETE FROM sessions WHERE user_id=?', [t.id]);
+    closeStreams(t.id);
+  } else {
+    broadcast({ type: 'me' }, (u) => u.id === t.id);
+  }
+  broadcast({ type: 'members' }, (u) => can(u, 'miembros') || status === 'activo');
+  res.json({ ok: true });
+}));
+
+app.post('/api/members/:id/reset-password', requireUser, requirePerm('miembros'), h(async (req, res) => {
+  const t = await targetMember(req);
   const password = String((req.body || {}).password || '');
   if (password.length < 6) throw new HttpError(400, 'La clave temporal debe tener al menos 6 caracteres.');
-  const r = await db.query('UPDATE users SET pass_hash=? WHERE id=?', [await bcrypt.hash(password, 10), id]);
-  if (!r.affectedRows) throw new HttpError(404, 'Miembro no encontrado.');
-  await db.query('DELETE FROM sessions WHERE user_id=?', [id]);
+  await db.query('UPDATE users SET pass_hash=? WHERE id=?', [await bcrypt.hash(password, 10), t.id]);
+  await db.query('DELETE FROM sessions WHERE user_id=?', [t.id]);
+  closeStreams(t.id);
   res.json({ ok: true });
 }));
 
-app.delete('/api/members/:id', requireUser, requireAdmin, h(async (req, res) => {
-  const id = Number(req.params.id);
-  if (id === req.user.id) throw new HttpError(400, 'No puedes eliminar tu propia cuenta.');
+app.delete('/api/members/:id', requireUser, requirePerm('miembros'), h(async (req, res) => {
+  const t = await targetMember(req);
+  const id = t.id;
+  closeStreams(id);
   await db.query("DELETE FROM messages WHERE channel_id LIKE 'dm-%' AND (channel_id LIKE ? OR channel_id LIKE ?)", ['dm-' + id + '-%', 'dm-%-' + id]);
   await db.query("DELETE FROM channels WHERE kind='direct' AND (id LIKE ? OR id LIKE ?)", ['dm-' + id + '-%', 'dm-%-' + id]);
   await db.query('DELETE FROM users WHERE id=?', [id]);
@@ -324,7 +412,7 @@ app.post('/api/posts', requireUser, h(async (req, res) => {
   const text = str(b.text, 2000);
   const image = str(b.image, 255);
   let kind = ['anuncio', 'testimonio', 'foto'].includes(b.kind) ? b.kind : 'foto';
-  if (kind === 'anuncio' && !isLeader(req.user)) kind = 'testimonio';
+  if (kind === 'anuncio' && !can(req.user, 'anuncios')) kind = 'testimonio';
   if (!text && !image) throw new HttpError(400, 'Escribe algo o agrega una foto.');
   if (image && !/^\/img\/\d+$/.test(image)) throw new HttpError(400, 'Foto invalida.');
   const r = await db.query('INSERT INTO posts (user_id, kind, text, image) VALUES (?,?,?,?)',
@@ -336,7 +424,7 @@ app.post('/api/posts', requireUser, h(async (req, res) => {
 app.delete('/api/posts/:id', requireUser, h(async (req, res) => {
   const post = await db.one('SELECT user_id FROM posts WHERE id=?', [Number(req.params.id)]);
   if (!post) throw new HttpError(404, 'Publicacion no encontrada.');
-  if (post.user_id !== req.user.id && !isLeader(req.user)) throw new HttpError(403, 'No puedes borrar esta publicacion.');
+  if (post.user_id !== req.user.id && !can(req.user, 'moderar')) throw new HttpError(403, 'No puedes borrar esta publicacion.');
   await db.query('DELETE FROM posts WHERE id=?', [Number(req.params.id)]);
   broadcast({ type: 'posts' });
   res.json({ ok: true });
@@ -355,9 +443,18 @@ app.post('/api/posts/:id/comments', requireUser, h(async (req, res) => {
   if (!text) throw new HttpError(400, 'Escribe un comentario.');
   const id = Number(req.params.id);
   if (!await db.one('SELECT id FROM posts WHERE id=?', [id])) throw new HttpError(404, 'Publicacion no encontrada.');
-  await db.query('INSERT INTO comments (post_id, user_id, text) VALUES (?,?,?)', [id, req.user.id, text]);
+  const r = await db.query('INSERT INTO comments (post_id, user_id, text) VALUES (?,?,?)', [id, req.user.id, text]);
   broadcast({ type: 'posts', by: req.user.id });
-  res.status(201).json({ ok: true });
+  res.status(201).json({ id: r.insertId });
+}));
+
+app.delete('/api/comments/:id', requireUser, h(async (req, res) => {
+  const c = await db.one('SELECT user_id FROM comments WHERE id=?', [Number(req.params.id)]);
+  if (!c) throw new HttpError(404, 'Comentario no encontrado.');
+  if (c.user_id !== req.user.id && !can(req.user, 'moderar')) throw new HttpError(403, 'No puedes borrar este comentario.');
+  await db.query('DELETE FROM comments WHERE id=?', [Number(req.params.id)]);
+  broadcast({ type: 'posts' });
+  res.json({ ok: true });
 }));
 
 /* -------------------------------------------------------------- prayers */
@@ -374,7 +471,7 @@ app.get('/api/prayers', requireUser, h(async (req, res) => {
     const hidden = p.anonymous && !mine;
     return {
       id: p.id, text: p.text, anonymous: !!p.anonymous, answered: !!p.answered,
-      created_at: p.created_at, mine, canManage: mine || isPastoral(req.user),
+      created_at: p.created_at, mine, canManage: mine || can(req.user, 'oracion'),
       author: hidden ? null : { id: p.user_id, name: p.name, avatar: p.avatar },
       supports: Number(p.supports), supported: !!Number(p.supported)
     };
@@ -401,7 +498,7 @@ app.post('/api/prayers/:id/pray', requireUser, h(async (req, res) => {
 async function managePrayer(req) {
   const p = await db.one('SELECT user_id FROM prayers WHERE id=?', [Number(req.params.id)]);
   if (!p) throw new HttpError(404, 'Peticion no encontrada.');
-  if (p.user_id !== req.user.id && !isPastoral(req.user)) throw new HttpError(403, 'No puedes modificar esta peticion.');
+  if (p.user_id !== req.user.id && !can(req.user, 'oracion')) throw new HttpError(403, 'No puedes modificar esta peticion.');
 }
 
 app.put('/api/prayers/:id/answered', requireUser, h(async (req, res) => {
@@ -433,7 +530,7 @@ app.get('/api/events', requireUser, h(async (req, res) => {
   })));
 }));
 
-app.post('/api/events', requireUser, requireLeader, h(async (req, res) => {
+app.post('/api/events', requireUser, requirePerm('eventos'), h(async (req, res) => {
   const b = req.body || {};
   const title = str(b.title, 120);
   const start = new Date(b.starts_at);
@@ -450,7 +547,7 @@ app.post('/api/events', requireUser, requireLeader, h(async (req, res) => {
   res.status(201).json({ ok: true, created: repeat });
 }));
 
-app.delete('/api/events/:id', requireUser, requireLeader, h(async (req, res) => {
+app.delete('/api/events/:id', requireUser, requirePerm('eventos'), h(async (req, res) => {
   await db.query('DELETE FROM events WHERE id=?', [Number(req.params.id)]);
   broadcast({ type: 'events' });
   res.json({ ok: true });
@@ -466,7 +563,7 @@ app.get('/api/sermons', requireUser, h(async (req, res) => {
   })));
 }));
 
-app.post('/api/sermons', requireUser, requireLeader, h(async (req, res) => {
+app.post('/api/sermons', requireUser, requirePerm('predicas'), h(async (req, res) => {
   const b = req.body || {};
   const title = str(b.title, 160);
   const preachedOn = str(b.preached_on, 10);
@@ -480,7 +577,7 @@ app.post('/api/sermons', requireUser, requireLeader, h(async (req, res) => {
   res.status(201).json({ ok: true });
 }));
 
-app.delete('/api/sermons/:id', requireUser, requireLeader, h(async (req, res) => {
+app.delete('/api/sermons/:id', requireUser, requirePerm('predicas'), h(async (req, res) => {
   await db.query('DELETE FROM sermons WHERE id=?', [Number(req.params.id)]);
   broadcast({ type: 'sermons' });
   res.json({ ok: true });
@@ -543,7 +640,7 @@ app.get('/api/channels', requireUser, h(async (req, res) => {
   res.json(list);
 }));
 
-app.post('/api/channels', requireUser, requireLeader, h(async (req, res) => {
+app.post('/api/channels', requireUser, requirePerm('grupos'), h(async (req, res) => {
   const b = req.body || {};
   const name = str(b.name, 80);
   if (name.length < 3) throw new HttpError(400, 'Escribe el nombre del grupo.');
@@ -555,7 +652,7 @@ app.post('/api/channels', requireUser, requireLeader, h(async (req, res) => {
   res.status(201).json({ id });
 }));
 
-app.delete('/api/channels/:id', requireUser, requireAdmin, h(async (req, res) => {
+app.delete('/api/channels/:id', requireUser, requirePerm('grupos'), h(async (req, res) => {
   const ch = await getChannel(req);
   if (ch.kind !== 'group') throw new HttpError(400, 'Solo se pueden borrar grupos.');
   if (ch.id === 'general') throw new HttpError(400, 'El grupo General no se puede borrar.');
@@ -622,7 +719,7 @@ function broadcast(data, filter) {
 // EventSource no permite cabeceras, por eso el token va en la URL.
 app.get('/api/stream', h(async (req, res) => {
   const user = await userFromToken(String(req.query.token || ''));
-  if (!user) return res.status(401).end();
+  if (!user || user.status !== 'activo') return res.status(401).end();
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache',
@@ -630,7 +727,7 @@ app.get('/api/stream', h(async (req, res) => {
     'X-Accel-Buffering': 'no'
   });
   res.write('retry: 5000\n\n');
-  const s = { res, user: { id: user.id } };
+  const s = { res, user: { id: user.id, role: user.role, perms: user.perms } };
   streams.add(s);
   broadcastOnline();
   const ping = setInterval(() => res.write(': ping\n\n'), 25000);
@@ -640,6 +737,23 @@ app.get('/api/stream', h(async (req, res) => {
     broadcastOnline();
   });
 }));
+
+// Corta la conexion en vivo de alguien (suspendido, eliminado o clave cambiada).
+function closeStreams(userId) {
+  for (const s of streams) {
+    if (s.user.id !== userId) continue;
+    try { s.res.write('data: ' + JSON.stringify({ type: 'logout' }) + '\n\n'); s.res.end(); } catch (e) { /* ya cerrada */ }
+    streams.delete(s);
+  }
+  broadcastOnline();
+}
+
+// Actualiza rol y permisos de las conexiones en vivo de alguien.
+async function refreshStreams(userId) {
+  const u = await db.one('SELECT role, perms FROM users WHERE id=?', [userId]);
+  if (!u) return;
+  for (const s of streams) if (s.user.id === userId) Object.assign(s.user, u);
+}
 
 function onlineIds() {
   return [...new Set([...streams].map((s) => s.user.id))];
@@ -671,12 +785,36 @@ function nextWeekday(weekday, hour, minute) {
   return d;
 }
 
+// Actualiza bases creadas con la version anterior (roles fijos con "admin").
+async function migrateUsers() {
+  const cols = (await db.query(
+    "SELECT COLUMN_NAME AS c, DATA_TYPE AS t FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users'"
+  )).reduce((acc, r) => { acc[r.c] = r.t; return acc; }, {});
+  if (cols.role === 'enum') await db.query("ALTER TABLE users MODIFY role VARCHAR(20) NOT NULL DEFAULT 'miembro'");
+  if (!cols.perms) {
+    await db.query("ALTER TABLE users ADD COLUMN perms VARCHAR(255) NOT NULL DEFAULT ''");
+    // Da a cada persona los permisos de su rol actual.
+    for (const role of ROLES) await db.query('UPDATE users SET perms=? WHERE role=?', [ROLE_PERMS[role].join(','), role]);
+  }
+  if (!cols.status) await db.query("ALTER TABLE users ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'activo'");
+
+  // Debe existir exactamente un Super Admin.
+  const supers = await db.query("SELECT id FROM users WHERE role='superadmin' ORDER BY id");
+  if (!supers.length) {
+    const first = await db.one("SELECT id FROM users ORDER BY (role='admin') DESC, id LIMIT 1");
+    if (first) await db.query("UPDATE users SET role='superadmin', perms='', status='activo' WHERE id=?", [first.id]);
+  }
+  // Los antiguos "admin" pasan a pastor.
+  await db.query("UPDATE users SET role='pastor', perms=? WHERE role='admin'", [ROLE_PERMS.pastor.join(',')]);
+}
+
 async function initDb() {
   await db.ensureDatabase();
   const schema = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
   for (const stmt of schema.split(/;\s*\n/).map((s) => s.trim()).filter(Boolean)) {
     await db.query(stmt);
   }
+  await migrateUsers();
   const ch = await db.one('SELECT COUNT(*) AS n FROM channels');
   if (Number(ch.n) === 0) {
     await db.query(

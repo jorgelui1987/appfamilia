@@ -23,23 +23,69 @@ App.main = (function () {
     App.state.me = user;
     $('#me-avatar').innerHTML = avatar(user, 34);
     $('#me-name').textContent = user.name;
-    $$('.leader-only').forEach((el) => el.classList.toggle('hidden', !App.ui.isLeader()));
+    $$('[data-perm]').forEach((el) => el.classList.toggle('hidden', !App.can(el.dataset.perm)));
     App.home.refreshMe();
+  }
+
+  function showScreen(id) {
+    ['auth-screen', 'pending-screen'].forEach((s) => {
+      $('#' + s).classList.toggle('hidden', s !== id);
+      $('#' + s).classList.toggle('flex', s === id);
+    });
+    $('#app').classList.toggle('hidden', id !== 'app');
   }
 
   function showAuth() {
     if (stream) { stream.close(); stream = null; }
-    started = false;
-    $('#app').classList.add('hidden');
-    $('#auth-screen').classList.remove('hidden');
-    $('#auth-screen').classList.add('flex');
+    clearInterval(pendingTimer);
+    // Si ya se habia cargado la app, recarga limpia para no dejar datos de otra sesion.
+    if (started) { location.href = '/'; return; }
+    showScreen('auth-screen');
+  }
+
+  // Cuenta registrada pero aun no aprobada: pantalla de espera que se revisa sola.
+  let pendingTimer = null;
+  function showPending(user) {
+    if (stream) { stream.close(); stream = null; }
+    if (user) $('#pending-name').textContent = user.name.split(' ')[0];
+    showScreen('pending-screen');
+    clearInterval(pendingTimer);
+    pendingTimer = setInterval(async () => {
+      try {
+        const r = await App.api.get('/api/me');
+        if (r.user.status === 'activo') {
+          clearInterval(pendingTimer);
+          toast('Tu cuenta fue aprobada. Bienvenido!');
+          start(r.user);
+        }
+      } catch (e) { /* api.js se encarga si la sesion termino */ }
+    }, 15000);
+  }
+
+  // Vuelve a leer mis datos (por ejemplo, si el Super Admin cambio mis permisos).
+  async function refreshMe() {
+    try {
+      const r = await App.api.get('/api/me');
+      if (r.user.status !== 'activo') return showPending(r.user);
+      const before = JSON.stringify([App.state.me.role, App.state.me.perms]);
+      setMe(r.user);
+      if (before !== JSON.stringify([r.user.role, r.user.perms])) {
+        toast('Tus permisos fueron actualizados: ahora eres ' + App.ROLE_LABELS[r.user.role]);
+        App.home.render();
+        App.agenda.render();
+        App.sermons.load();
+        App.prayers.load();
+        App.members.load();
+        App.chat.renderList();
+      }
+    } catch (e) { /* api.js se encarga */ }
   }
 
   async function start(user) {
+    if (user.status !== 'activo') return showPending(user);
+    clearInterval(pendingTimer);
     setMe(user);
-    $('#auth-screen').classList.add('hidden');
-    $('#auth-screen').classList.remove('flex');
-    $('#app').classList.remove('hidden');
+    showScreen('app');
     if (location.search.includes('invitacion')) history.replaceState(null, '', '/' + location.hash);
     go((location.hash || '#inicio').slice(1));
     if (started) return;
@@ -69,6 +115,18 @@ App.main = (function () {
         case 'events': if (!mine) App.agenda.load(); break;
         case 'sermons': if (!mine) App.sermons.load(); break;
         case 'members': App.members.load(); break;
+        case 'me': refreshMe(); break;
+        case 'pending':
+          App.members.load();
+          toast('🙋 ' + ev.name + ' pidio unirse a la comunidad. Revisalo en Miembros.');
+          notify('Nueva solicitud', ev.name + ' pidio unirse a la comunidad');
+          break;
+        case 'logout':
+          // El servidor cerro esta sesion (cuenta suspendida o clave cambiada).
+          stream.close();
+          App.api.setToken('');
+          location.href = '/';
+          break;
         case 'online':
           App.state.online = new Set(ev.ids);
           App.members.render();
@@ -137,6 +195,7 @@ App.main = (function () {
       if (g) go(g.dataset.goto);
     });
     $('#me-btn').addEventListener('click', App.members.openProfile);
+    $('#pending-logout').addEventListener('click', logout);
     window.addEventListener('hashchange', () => { if (App.state.me) go(location.hash.slice(1)); });
 
     try {
@@ -146,12 +205,16 @@ App.main = (function () {
       $$('.church-name').forEach((el) => { el.textContent = cfg.churchName; });
     } catch (e) { /* se usa el nombre por defecto */ }
 
-    try { await App.api.get('/api/health'); }
-    catch (e) {
-      showAuth();
-      $('#auth-error').textContent = 'El servidor no puede conectarse a la base de datos. Intenta en unos minutos o avisa al administrador.';
-      return;
-    }
+    try {
+      const res = await fetch('/api/health');
+      const h = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showAuth();
+        $('#auth-error').textContent = 'Sin conexion a la base de datos (' + (h.connection || '?') + '). ' +
+          (h.error || '') + '. ' + (h.hint || 'Intenta en unos minutos o avisa al administrador.');
+        return;
+      }
+    } catch (e) { /* sin red: se sigue y la app mostrara el error */ }
 
     if (!App.api.token()) return showAuth();
     try {
@@ -168,5 +231,5 @@ App.main = (function () {
 
   document.addEventListener('DOMContentLoaded', boot);
 
-  return { go, currentTab, start, showAuth, setMe, logout, notify, askNotifications };
+  return { go, currentTab, start, showAuth, showPending, refreshMe, setMe, logout, notify, askNotifications };
 })();

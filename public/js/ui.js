@@ -10,7 +10,27 @@ App.state = {
 };
 
 App.MINISTRIES = ['', 'Pastoral', 'Alabanza', 'Jovenes', 'Ninos', 'Damas', 'Varones', 'Intercesion', 'Diaconado', 'Evangelismo', 'Multimedia', 'Ujieres'];
-App.ROLE_LABELS = { miembro: 'Miembro', lider: 'Lider', pastor: 'Pastor', admin: 'Administrador' };
+App.ROLE_LABELS = { miembro: 'Miembro', lider: 'Lider', pastor: 'Pastor', superadmin: 'Super Admin' };
+App.PERMS = [
+  ['anuncios', 'fa-bullhorn', 'Publicar anuncios'],
+  ['eventos', 'fa-calendar-days', 'Crear y borrar eventos'],
+  ['predicas', 'fa-book-bible', 'Subir y borrar predicas'],
+  ['grupos', 'fa-comments', 'Crear y borrar grupos de chat'],
+  ['moderar', 'fa-shield-halved', 'Moderar el muro (borrar publicaciones y comentarios)'],
+  ['oracion', 'fa-hands-praying', 'Gestionar todas las peticiones de oracion'],
+  ['telefonos', 'fa-phone', 'Ver telefonos de los miembros'],
+  ['miembros', 'fa-user-check', 'Aprobar, suspender y gestionar miembros']
+];
+App.ROLE_PERMS = {
+  pastor: App.PERMS.map((p) => p[0]),
+  lider: ['anuncios', 'eventos', 'predicas', 'grupos'],
+  miembro: []
+};
+App.can = (perm) => {
+  const me = App.state.me;
+  return !!me && (me.role === 'superadmin' || (me.perms || []).includes(perm));
+};
+App.isSuper = () => !!App.state.me && App.state.me.role === 'superadmin';
 App.COUNTRIES = [
   ['+56', 'CL'], ['+54', 'AR'], ['+591', 'BO'], ['+55', 'BR'], ['+57', 'CO'], ['+506', 'CR'], ['+593', 'EC'],
   ['+503', 'SV'], ['+34', 'ES'], ['+1', 'US'], ['+502', 'GT'], ['+504', 'HN'], ['+52', 'MX'], ['+505', 'NI'],
@@ -201,14 +221,9 @@ App.ui = (function () {
       '<option value="' + esc(m) + '"' + (m === (selected || '') ? ' selected' : '') + '>' + esc(m || emptyLabel || 'Ninguno') + '</option>').join('');
   }
 
-  function isLeader() {
-    const me = App.state.me;
-    return !!me && ['lider', 'pastor', 'admin'].includes(me.role);
-  }
-
   return {
     $, $$, esc, linkify, avatar, toast, openModal, closeModal, modalHeader, confirmDialog,
     lightbox, timeAgo, time, longDate, dayLabel, sameDay, resizeImage, uploadImage, setBusy,
-    empty, countryOptions, ministryOptions, isLeader
+    empty, countryOptions, ministryOptions
   };
 })();

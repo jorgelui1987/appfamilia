@@ -24,7 +24,7 @@ App.sermons = (function () {
         '<p class="text-sm text-slate-500 mt-1">' + [s.preacher && '<i class="fa-solid fa-user mr-1"></i>' + esc(s.preacher), s.preached_on && fmtDate(s.preached_on)].filter(Boolean).join(' · ') + '</p>' +
         (s.bible_ref ? '<p class="mt-2 inline-flex self-start text-xs font-bold px-2 py-1 rounded-full bg-amber-100 text-amber-800"><i class="fa-solid fa-book-open mr-1"></i>' + esc(s.bible_ref) + '</p>' : '') +
         (s.notes ? '<details class="mt-3 text-sm"><summary class="cursor-pointer font-bold text-blue-800">Ver notas</summary><p class="mt-2 whitespace-pre-wrap">' + linkify(s.notes) + '</p></details>' : '') +
-        (App.ui.isLeader() ? '<button type="button" data-delete class="mt-auto pt-3 self-end text-xs font-bold text-slate-400 hover:text-rose-600"><i class="fa-solid fa-trash mr-1"></i>Eliminar</button>' : '') +
+        (App.can('predicas') ? '<button type="button" data-delete class="mt-auto pt-3 self-end text-xs font-bold text-slate-400 hover:text-rose-600"><i class="fa-solid fa-trash mr-1"></i>Eliminar</button>' : '') +
       '</div></article>';
   }
 

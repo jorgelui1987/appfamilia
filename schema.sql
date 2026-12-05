@@ -6,7 +6,9 @@ CREATE TABLE IF NOT EXISTS users (
   avatar VARCHAR(255) NOT NULL DEFAULT '',
   birthdate CHAR(10) NOT NULL DEFAULT '',
   ministry VARCHAR(60) NOT NULL DEFAULT '',
-  role ENUM('miembro','lider','pastor','admin') NOT NULL DEFAULT 'miembro',
+  role VARCHAR(20) NOT NULL DEFAULT 'miembro',
+  perms VARCHAR(255) NOT NULL DEFAULT '',
+  status VARCHAR(20) NOT NULL DEFAULT 'activo',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
