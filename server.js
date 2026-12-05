@@ -429,12 +429,12 @@ app.get('/img/:id', h(async (req, res) => {
 /* -------------------------------------------------------------- members */
 
 app.get('/api/members', requireUser, h(async (req, res) => {
-  const rows = await db.query('SELECT id, name, avatar, ministry, role, perms, status, birthdate, phone, created_at FROM users ORDER BY name');
+  const rows = await db.query('SELECT id, name, avatar, ministry, role, perms, status, birthdate, phone, family_id, created_at FROM users ORDER BY name');
   const seePhones = can(req.user, 'telefonos');
   const manager = can(req.user, 'miembros');
   // Los pendientes y suspendidos solo los ve quien gestiona miembros.
   res.json(rows.filter((u) => u.status === 'activo' || manager).map((u) => ({
-    id: u.id, name: u.name, avatar: u.avatar, ministry: u.ministry, role: u.role, status: u.status,
+    id: u.id, name: u.name, avatar: u.avatar, ministry: u.ministry, role: u.role, status: u.status, family_id: u.family_id || null,
     // Para el resto solo se comparte dia y mes del cumpleanos.
     birthday: u.birthdate ? u.birthdate.slice(5) : '',
     phone: seePhones || manager || u.id === req.user.id ? u.phone : '',
@@ -520,6 +520,84 @@ app.delete('/api/members/:id', requireUser, requirePerm('miembros'), h(async (re
   await db.query("DELETE FROM channels WHERE kind='direct' AND (id LIKE ? OR id LIKE ?)", ['dm-' + id + '-%', 'dm-%-' + id]);
   await db.query('DELETE FROM users WHERE id=?', [id]);
   broadcast({ type: 'members' });
+  res.json({ ok: true });
+}));
+
+/* ------------------------------------------------------------- families */
+
+// Familias: agrupa a los hermanos de un mismo hogar y registra a los hijos sin cuenta.
+app.get('/api/families', requireUser, h(async (req, res) => {
+  const fams = await db.query('SELECT id, name FROM families ORDER BY name');
+  const kids = await db.query('SELECT id, family_id, name, birthdate FROM family_children ORDER BY birthdate, name');
+  const manager = can(req.user, 'miembros');
+  res.json(fams.map((f) => ({
+    id: f.id, name: f.name,
+    // Los demas solo ven dia y mes del cumpleanos de los ninos.
+    children: kids.filter((k) => k.family_id === f.id).map((k) => ({
+      id: k.id, name: k.name,
+      birthday: k.birthdate ? k.birthdate.slice(5) : '',
+      birthdate: manager ? k.birthdate : undefined
+    }))
+  })));
+}));
+
+async function targetFamily(req) {
+  const f = await db.one('SELECT id, name FROM families WHERE id=?', [Number(req.params.id) || 0]);
+  if (!f) throw new HttpError(404, 'Familia no encontrada.');
+  return f;
+}
+
+app.post('/api/families', requireUser, requirePerm('miembros'), h(async (req, res) => {
+  const name = str((req.body || {}).name, 80);
+  if (!name) throw new HttpError(400, 'Escribe el nombre de la familia.');
+  const r = await db.query('INSERT INTO families (name) VALUES (?)', [name]);
+  broadcast({ type: 'families' });
+  res.json({ id: r.insertId });
+}));
+
+app.put('/api/families/:id', requireUser, requirePerm('miembros'), h(async (req, res) => {
+  const f = await targetFamily(req);
+  const name = str((req.body || {}).name, 80);
+  if (!name) throw new HttpError(400, 'Escribe el nombre de la familia.');
+  await db.query('UPDATE families SET name=? WHERE id=?', [name, f.id]);
+  broadcast({ type: 'families' });
+  res.json({ ok: true });
+}));
+
+app.delete('/api/families/:id', requireUser, requirePerm('miembros'), h(async (req, res) => {
+  const f = await targetFamily(req);
+  await db.query('UPDATE users SET family_id=NULL WHERE family_id=?', [f.id]);
+  await db.query('DELETE FROM family_children WHERE family_id=?', [f.id]);
+  await db.query('DELETE FROM families WHERE id=?', [f.id]);
+  broadcast({ type: 'families' });
+  broadcast({ type: 'members' });
+  res.json({ ok: true });
+}));
+
+app.put('/api/members/:id/family', requireUser, requirePerm('miembros'), h(async (req, res) => {
+  const t = await targetMember(req);
+  const fid = Number((req.body || {}).family_id) || null;
+  if (fid && !await db.one('SELECT id FROM families WHERE id=?', [fid])) throw new HttpError(400, 'Familia no encontrada.');
+  await db.query('UPDATE users SET family_id=? WHERE id=?', [fid, t.id]);
+  broadcast({ type: 'members' });
+  res.json({ ok: true });
+}));
+
+app.post('/api/families/:id/children', requireUser, requirePerm('miembros'), h(async (req, res) => {
+  const f = await targetFamily(req);
+  const b = req.body || {};
+  const name = str(b.name, 80);
+  const birthdate = str(b.birthdate, 10);
+  if (!name) throw new HttpError(400, 'Escribe el nombre del hijo o hija.');
+  if (birthdate && !validDate(birthdate)) throw new HttpError(400, 'Fecha de nacimiento invalida.');
+  const r = await db.query('INSERT INTO family_children (family_id, name, birthdate) VALUES (?,?,?)', [f.id, name, birthdate]);
+  broadcast({ type: 'families' });
+  res.json({ id: r.insertId });
+}));
+
+app.delete('/api/children/:id', requireUser, requirePerm('miembros'), h(async (req, res) => {
+  await db.query('DELETE FROM family_children WHERE id=?', [Number(req.params.id) || 0]);
+  broadcast({ type: 'families' });
   res.json({ ok: true });
 }));
 
@@ -1517,6 +1595,7 @@ async function migrateUsers() {
   if (!ccols.length) await db.query("ALTER TABLE channels ADD COLUMN ministry VARCHAR(60) NOT NULL DEFAULT ''");
 
   await ensureColumn('events', 'reminded', 'SMALLINT NOT NULL DEFAULT 0');
+  await ensureColumn('users', 'family_id', 'INT NULL');
 
   // Una sola vez: los pastores que ya existian reciben el permiso nuevo "fotos".
   if (!await db.one("SELECT k FROM app_meta WHERE k='perm_fotos'")) {

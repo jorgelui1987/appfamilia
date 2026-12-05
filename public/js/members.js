@@ -6,6 +6,7 @@ App.members = (function () {
   let search = '';
   let ministry = '';
   let all = [];
+  let families = [];
 
   const ROLE_BADGE = {
     superadmin: 'bg-rose-100 text-rose-700',
@@ -49,8 +50,8 @@ App.members = (function () {
         '<div class="flex flex-wrap items-center gap-3 bg-white rounded-2xl p-3 border border-amber-200" data-member="' + m.id + '">' + avatar(m, 44) +
         '<div class="min-w-0 flex-1"><p class="font-bold truncate">' + esc(m.name) + '</p>' +
         '<p class="text-xs text-slate-500">' + esc(m.phone) + (m.ministry ? ' · ' + esc(m.ministry) : '') + (m.created_at ? ' · ' + timeAgo(m.created_at) : '') + '</p></div>' +
-        '<div class="flex gap-2"><button type="button" data-approve class="btn-primary bg-emerald-600 hover:bg-emerald-700 py-2"><i class="fa-solid fa-check"></i>Aprobar</button>' +
-        '<button type="button" data-reject class="btn-ghost border border-slate-200 py-2 text-rose-600">Rechazar</button></div></div>'
+        '<div class="flex gap-2 w-full sm:w-auto"><button type="button" data-approve class="btn-primary flex-1 sm:flex-none bg-emerald-600 hover:bg-emerald-700 py-2"><i class="fa-solid fa-check"></i>Aprobar</button>' +
+        '<button type="button" data-reject class="btn-ghost flex-1 sm:flex-none border border-slate-200 py-2 text-rose-600">Rechazar</button></div></div>'
       ).join('') + '</div></div>';
   }
 
@@ -74,6 +75,7 @@ App.members = (function () {
               (m.role === 'superadmin' ? '<i class="fa-solid fa-crown mr-1"></i>' : '') + App.ROLE_LABELS[m.role] + '</span>' : '') +
             (suspended ? '<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-white">Suspendido</span>' : '') +
             (m.ministry ? '<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-800">' + esc(m.ministry) + '</span>' : '') +
+            (familyOf(m) ? '<button type="button" data-family="' + m.family_id + '" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 hover:bg-emerald-100"><i class="fa-solid fa-house mr-1"></i>' + esc(familyOf(m).name) + '</button>' : '') +
           '</div>' +
           (m.phone && !me ? '<a href="tel:' + esc(m.phone) + '" class="text-xs text-slate-500 hover:underline">' + esc(m.phone) + '</a>' : '') +
         '</div>' +
@@ -100,6 +102,8 @@ App.members = (function () {
     if (!card) return;
     const m = findMember(Number(card.dataset.member));
     if (!m) return;
+    const fam = e.target.closest('[data-family]');
+    if (fam) return openFamily(Number(fam.dataset.family));
     if (e.target.closest('[data-message]')) App.chat.openDirect(m.id);
     else if (e.target.closest('[data-profile]')) openProfile();
     else if (e.target.closest('[data-admin]')) openAdmin(m);
@@ -225,6 +229,12 @@ App.members = (function () {
             '<select name="ministry" class="field">' + App.ui.ministryOptions(m.ministry, 'Sin asignar') + '</select></label>' +
             '<button type="submit" class="btn-primary w-full">Guardar ministerio</button></form>'
           : '<div class="bg-slate-50 rounded-2xl p-4 text-sm text-slate-500"><i class="fa-solid fa-circle-info mr-1"></i>Para asignarle un ministerio, primero crealos con el boton <b>Ministerios</b> en la seccion Miembros.</div>') +
+        (families.length
+          ? '<form id="family-form" class="bg-slate-50 rounded-2xl p-4 space-y-2"><label class="block"><span class="field-label">Familia</span>' +
+            '<select name="family" class="field"><option value="">Sin familia</option>' + families.map((f) =>
+              '<option value="' + f.id + '"' + (f.id === m.family_id ? ' selected' : '') + '>' + esc(f.name) + '</option>').join('') + '</select></label>' +
+            '<button type="submit" class="btn-primary w-full">Guardar familia</button></form>'
+          : '') +
         '<div class="bg-slate-50 rounded-2xl p-4 space-y-2">' +
           '<p class="font-bold text-sm">' + (suspended ? 'Esta cuenta esta suspendida' : 'Suspender cuenta') + '</p>' +
           '<p class="text-xs text-slate-500">' + (suspended ? 'No puede entrar a la app hasta que la reactives.' : 'No podra entrar a la app, pero no se borra nada.') + '</p>' +
@@ -260,6 +270,16 @@ App.members = (function () {
           try {
             await App.api.put('/api/members/' + m.id + '/ministry', { ministry: mf.elements.ministry.value });
             toast('Ministerio de ' + m.name + ' actualizado');
+            App.ui.closeModal();
+            load();
+          } catch (err) { toast(err.message, 'error'); }
+        });
+        const ff = $('#family-form', box);
+        if (ff) ff.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          try {
+            await App.api.put('/api/members/' + m.id + '/family', { family_id: Number(ff.elements.family.value) || null });
+            toast('Familia de ' + m.name + ' actualizada');
             App.ui.closeModal();
             load();
           } catch (err) { toast(err.message, 'error'); }
@@ -409,15 +429,125 @@ App.members = (function () {
     );
   }
 
+  /* ---- familias ---- */
+  const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  const familyOf = (m) => m.family_id ? families.find((f) => f.id === m.family_id) : null;
+  const familyMembers = (f) => App.state.members.filter((m) => m.family_id === f.id);
+  const kidAge = (bd) => {
+    if (!bd) return '';
+    const b = new Date(bd + 'T12:00:00');
+    const n = new Date();
+    let y = n.getFullYear() - b.getFullYear();
+    if (n.getMonth() < b.getMonth() || (n.getMonth() === b.getMonth() && n.getDate() < b.getDate())) y--;
+    return y < 1 ? 'menos de 1 ano' : y + (y === 1 ? ' ano' : ' anos');
+  };
+  const fmtBday = (md) => md ? Number(md.slice(3)) + ' de ' + MONTHS[Number(md.slice(0, 2)) - 1] : '';
+
+  async function loadFamilies() {
+    try { families = await App.api.get('/api/families'); } catch (e) { return; }
+    App.state.families = families;
+    render();
+    App.agenda.renderBirthdays();
+    const box = document.getElementById('families-list');
+    if (box) box.innerHTML = familiesListHtml();
+  }
+
+  function familyCardHtml(f, manage) {
+    const people = familyMembers(f);
+    return '<div class="rounded-2xl border border-slate-200 p-4" data-fam="' + f.id + '">' +
+      '<div class="flex items-center gap-2 mb-3"><span class="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0"><i class="fa-solid fa-house"></i></span>' +
+        '<p class="font-bold flex-1 min-w-0 truncate">' + esc(f.name) + '</p>' +
+        (manage ? '<button type="button" data-fam-rename class="w-8 h-8 rounded-lg text-slate-400 hover:text-blue-800 hover:bg-blue-50" aria-label="Cambiar nombre"><i class="fa-solid fa-pen text-xs"></i></button>' +
+          '<button type="button" data-fam-del class="w-8 h-8 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50" aria-label="Borrar familia"><i class="fa-solid fa-trash text-xs"></i></button>' : '') + '</div>' +
+      (people.length ? '<div class="space-y-2">' + people.map((m) => '<div class="flex items-center gap-2">' + avatar(m, 32) + '<span class="text-sm font-semibold truncate">' + esc(m.name) + '</span></div>').join('') + '</div>'
+        : (manage ? '<p class="text-xs text-slate-400">Asigna a los adultos desde la tarjeta de cada hermano (boton ⋮).</p>' : '')) +
+      (f.children.length ? '<p class="text-xs font-bold uppercase tracking-wider text-slate-400 mt-3 mb-1">Hijos</p><div class="space-y-1">' + f.children.map((k) =>
+        '<div class="flex items-center gap-2 text-sm"><i class="fa-solid fa-child text-amber-500 w-5 text-center"></i><span class="font-semibold flex-1 min-w-0 truncate">' + esc(k.name) + '</span>' +
+        '<span class="text-xs text-slate-500">' + (manage && k.birthdate ? kidAge(k.birthdate) + ' · ' : '') + fmtBday(k.birthday) + '</span>' +
+        (manage ? '<button type="button" data-kid-del="' + k.id + '" class="w-7 h-7 rounded-lg text-slate-400 hover:text-rose-600" aria-label="Quitar a ' + esc(k.name) + '"><i class="fa-solid fa-xmark text-xs"></i></button>' : '') + '</div>').join('') + '</div>' : '') +
+      (manage ? '<form data-kid-form class="flex flex-wrap gap-2 mt-3"><input name="name" maxlength="80" class="field basis-full sm:basis-0 sm:flex-1 py-2" placeholder="Agregar hijo/a" aria-label="Nombre del hijo o hija" />' +
+        '<input name="birthdate" type="date" class="field flex-1 sm:flex-none sm:w-auto py-2" aria-label="Fecha de nacimiento" /><button type="submit" class="btn-primary py-2" aria-label="Agregar"><i class="fa-solid fa-plus"></i></button></form>' : '') +
+      '</div>';
+  }
+
+  function familiesListHtml() {
+    if (!families.length) return '<p class="text-sm text-slate-500 text-center py-4">Todavia no hay familias. Crea la primera abajo.</p>';
+    return families.map((f) => familyCardHtml(f, true)).join('');
+  }
+
+  function openFamily(id) {
+    const f = families.find((x) => x.id === id);
+    if (!f) return;
+    App.ui.openModal(App.ui.modalHeader('Familia', 'fa-house') + '<div class="p-5">' + familyCardHtml(f, false) + '</div>');
+  }
+
+  function openFamilies() {
+    App.ui.openModal(
+      App.ui.modalHeader('Familias', 'fa-house') +
+      '<div class="p-5 space-y-4">' +
+        '<p class="text-sm text-slate-500">Agrupa a los hermanos de un mismo hogar y anota a sus hijos (aunque no tengan cuenta). Los cumpleanos de los ninos aparecen en la Agenda.</p>' +
+        '<form id="family-new" class="flex gap-2"><input name="name" maxlength="80" class="field flex-1" placeholder="Ej: Familia Gonzalez Rojas" aria-label="Nombre de la familia" />' +
+          '<button type="submit" class="btn-primary"><i class="fa-solid fa-plus"></i>Crear</button></form>' +
+        '<div id="families-list" class="space-y-3">' + familiesListHtml() + '</div>' +
+      '</div>',
+      (box) => {
+        const f = $('#family-new', box);
+        f.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          try {
+            await App.api.post('/api/families', { name: f.elements.namedItem('name').value });
+            f.elements.namedItem('name').value = '';
+            await loadFamilies();
+            toast('Familia creada');
+          } catch (err) { toast(err.message, 'error'); }
+        });
+        const list = $('#families-list', box);
+        list.addEventListener('submit', async (e) => {
+          const kf = e.target.closest('[data-kid-form]');
+          if (!kf) return;
+          e.preventDefault();
+          const id = kf.closest('[data-fam]').dataset.fam;
+          try {
+            await App.api.post('/api/families/' + id + '/children', { name: kf.elements.namedItem('name').value, birthdate: kf.elements.birthdate.value });
+            await loadFamilies();
+          } catch (err) { toast(err.message, 'error'); }
+        });
+        list.addEventListener('click', async (e) => {
+          const card = e.target.closest('[data-fam]');
+          if (!card) return;
+          const fam = families.find((x) => x.id === Number(card.dataset.fam));
+          try {
+            const kid = e.target.closest('[data-kid-del]');
+            if (kid) {
+              await App.api.del('/api/children/' + kid.dataset.kidDel);
+              await loadFamilies();
+            } else if (e.target.closest('[data-fam-rename]')) {
+              const name = prompt('Nuevo nombre de la familia', fam.name);
+              if (!name || name === fam.name) return;
+              await App.api.put('/api/families/' + fam.id, { name });
+              await loadFamilies();
+            } else if (e.target.closest('[data-fam-del]')) {
+              if (!await App.ui.confirmDialog('Borrar "' + fam.name + '"? Los hermanos no se borran, solo quedan sin familia.', 'Borrar')) return;
+              await App.api.del('/api/families/' + fam.id);
+              await loadFamilies();
+              load();
+            }
+          } catch (err) { toast(err.message, 'error'); }
+        });
+      }
+    );
+  }
+
   function init() {
     $('#members').addEventListener('click', onClick);
     $('#pending-members').addEventListener('click', onClick);
     $('#member-search').addEventListener('input', (e) => { search = e.target.value; render(); });
     $('#member-ministry').addEventListener('change', (e) => { ministry = e.target.value; render(); });
     $('#ministries-btn').addEventListener('click', openMinistries);
+    $('#families-btn').addEventListener('click', openFamilies);
     fillMinistryFilter();
     $('#invite-btn').addEventListener('click', openInvite);
   }
 
-  return { init, load, render, openProfile, loadMinistries };
+  return { init, load, render, openProfile, loadMinistries, loadFamilies };
 })();

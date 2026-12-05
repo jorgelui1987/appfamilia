@@ -105,14 +105,16 @@ App.agenda = (function () {
   function renderBirthdays() {
     const now = new Date();
     const month = String(now.getMonth() + 1).padStart(2, '0');
-    const list = App.state.members
+    // Hermanos con cuenta y tambien los hijos anotados en Familias.
+    const kids = (App.state.families || []).flatMap((f) => f.children.map((k) => ({ name: k.name, birthday: k.birthday, kidOf: f.name })));
+    const list = App.state.members.concat(kids)
       .filter((m) => m.birthday && m.birthday.slice(0, 2) === month)
       .sort((a, b) => a.birthday.localeCompare(b.birthday));
     $('#birthdays').innerHTML = list.length ? list.map((m) => {
       const day = Number(m.birthday.slice(3));
       const isToday = day === now.getDate();
       return '<div class="flex items-center gap-3 ' + (isToday ? 'bg-pink-50 -mx-2 px-2 py-1 rounded-xl' : '') + '">' + avatar(m, 36) +
-        '<div class="min-w-0 flex-1"><p class="font-semibold text-sm truncate">' + esc(m.name) + '</p>' +
+        '<div class="min-w-0 flex-1"><p class="font-semibold text-sm truncate">' + esc(m.name) + (m.kidOf ? ' <span class="font-normal text-slate-400">· ' + esc(m.kidOf) + '</span>' : '') + '</p>' +
         '<p class="text-xs ' + (isToday ? 'text-pink-600 font-bold' : 'text-slate-500') + '">' + (isToday ? '¡Hoy! 🎉' : day + ' de ' + MONTHS[now.getMonth()]) + '</p></div></div>';
     }).join('') : '<p class="text-sm text-slate-400">Nadie cumple anos este mes.</p>';
   }

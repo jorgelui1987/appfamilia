@@ -105,7 +105,7 @@ App.main = (function () {
     App.live.load();
     App.polls.load();
     App.bible.loadPlan();
-    await Promise.all([App.members.loadMinistries(), App.members.load(), App.agenda.load(), App.chat.loadChannels()]);
+    await Promise.all([App.members.loadMinistries(), App.members.load(), App.members.loadFamilies(), App.agenda.load(), App.chat.loadChannels()]);
     connect();
     renderPushBanner();
     syncPush().catch(() => {});
@@ -131,6 +131,7 @@ App.main = (function () {
         case 'sermons': if (!mine) App.sermons.load(); break;
         case 'members': App.members.load(); break;
         case 'ministries': App.members.loadMinistries(); break;
+        case 'families': App.members.loadFamilies(); break;
         case 'devotional': App.devotional.load(); break;
         case 'live': App.live.load(); break;
         case 'polls': if (!mine) App.polls.load(); break;
