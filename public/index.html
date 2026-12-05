@@ -231,10 +231,11 @@
         </div>
         <button type="button" id="prayer-new" class="btn-gold"><i class="fa-solid fa-plus mr-1"></i>Pedir oracion</button>
       </div>
-      <div class="flex gap-2" role="group" aria-label="Filtrar peticiones">
+      <div class="flex gap-2 overflow-x-auto no-scrollbar" role="group" aria-label="Filtrar peticiones">
         <button type="button" data-prayer-filter="open" class="chip chip-active">Activas</button>
         <button type="button" data-prayer-filter="answered" class="chip"><i class="fa-solid fa-check"></i>Respondidas</button>
         <button type="button" data-prayer-filter="mine" class="chip">Mis peticiones</button>
+        <button type="button" data-prayer-filter="review" data-perm="oracion" class="chip hidden"><i class="fa-solid fa-user-shield"></i>Para pastores<span id="prayer-review-count" class="hidden ml-1 min-w-[1.25rem] h-5 px-1.5 rounded-full bg-rose-600 text-white text-[11px] font-bold inline-flex items-center justify-center"></span></button>
       </div>
       <div id="prayers" class="grid md:grid-cols-2 gap-4"></div>
     </section>

@@ -112,7 +112,10 @@ App.main = (function () {
         case 'message': App.chat.onMessage(ev); break;
         case 'channels': App.chat.loadChannels(); break;
         case 'posts': if (!mine) App.home.load(); break;
-        case 'prayers': if (!mine) App.prayers.load(); break;
+        case 'prayers':
+          if (!mine) App.prayers.load();
+          if (ev.review && !mine) { toast('Hay una nueva peticion de oracion por revisar'); notify('Peticion de oracion', 'Hay una nueva peticion por revisar'); }
+          break;
         case 'events': if (!mine) App.agenda.load(); break;
         case 'sermons': if (!mine) App.sermons.load(); break;
         case 'members': App.members.load(); break;

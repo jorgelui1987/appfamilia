@@ -562,19 +562,28 @@ app.delete('/api/comments/:id', requireUser, h(async (req, res) => {
 
 /* -------------------------------------------------------------- prayers */
 
+/* Estados de una peticion:
+   - aprobada: la ve toda la iglesia.
+   - pendiente: la envio un miembro y espera que un pastor la revise.
+   - privada: solo la ven quien la escribio y los pastores (permiso "oracion"). */
+const isPrayerAdmin = (u) => can(u, 'oracion');
+
 app.get('/api/prayers', requireUser, h(async (req, res) => {
+  const admin = isPrayerAdmin(req.user);
   const rows = await db.query(
-    `SELECT p.id, p.text, p.anonymous, p.answered, p.created_at, p.user_id, u.name, u.avatar,
+    `SELECT p.id, p.text, p.anonymous, p.answered, p.status, p.created_at, p.user_id, u.name, u.avatar,
             (SELECT COUNT(*) FROM prayer_supports s WHERE s.prayer_id = p.id) AS supports,
             EXISTS(SELECT 1 FROM prayer_supports s WHERE s.prayer_id = p.id AND s.user_id = ?) AS supported
        FROM prayers p JOIN users u ON u.id = p.user_id
-      ORDER BY p.answered ASC, p.id DESC LIMIT 100`, [req.user.id]);
+      ${admin ? '' : "WHERE p.status = 'aprobada' OR p.user_id = ?"}
+      ORDER BY p.answered ASC, p.id DESC LIMIT 150`, admin ? [req.user.id] : [req.user.id, req.user.id]);
   res.json(rows.map((p) => {
     const mine = p.user_id === req.user.id;
-    const hidden = p.anonymous && !mine;
+    // Los pastores ven el nombre aunque sea anonima, para poder acompanar a la persona.
+    const hidden = p.anonymous && !mine && !admin;
     return {
-      id: p.id, text: p.text, anonymous: !!p.anonymous, answered: !!p.answered,
-      created_at: p.created_at, mine, canManage: mine || can(req.user, 'oracion'),
+      id: p.id, text: p.text, anonymous: !!p.anonymous, answered: !!p.answered, status: p.status,
+      created_at: p.created_at, mine, canManage: mine || admin,
       author: hidden ? null : { id: p.user_id, name: p.name, avatar: p.avatar },
       supports: Number(p.supports), supported: !!Number(p.supported)
     };
@@ -585,13 +594,27 @@ app.post('/api/prayers', requireUser, h(async (req, res) => {
   const b = req.body || {};
   const text = str(b.text, 1000);
   if (text.length < 5) throw new HttpError(400, 'Cuentanos un poco mas sobre tu peticion.');
-  await db.query('INSERT INTO prayers (user_id, text, anonymous) VALUES (?,?,?)', [req.user.id, text, b.anonymous ? 1 : 0]);
-  broadcast({ type: 'prayers', by: req.user.id });
-  res.status(201).json({ ok: true });
+  const admin = isPrayerAdmin(req.user);
+  let status = 'aprobada';
+  if (b.private) status = 'privada';
+  else if (!admin) {
+    // Freno: un miembro puede tener como maximo 2 peticiones esperando revision.
+    const waiting = (await db.one("SELECT COUNT(*) AS n FROM prayers WHERE user_id=? AND status='pendiente'", [req.user.id])).n;
+    if (Number(waiting) >= 2) throw new HttpError(429, 'Ya tienes peticiones esperando revision. Espera a que un pastor las revise.');
+    status = 'pendiente';
+  }
+  await db.query('INSERT INTO prayers (user_id, text, anonymous, status) VALUES (?,?,?,?)', [req.user.id, text, b.anonymous ? 1 : 0, status]);
+  if (status === 'aprobada') broadcast({ type: 'prayers', by: req.user.id });
+  else broadcast({ type: 'prayers', by: req.user.id, review: status === 'pendiente' }, isPrayerAdmin);
+  res.status(201).json({ ok: true, status });
 }));
 
 app.post('/api/prayers/:id/pray', requireUser, h(async (req, res) => {
   const id = Number(req.params.id);
+  const p = await db.one('SELECT user_id, status FROM prayers WHERE id=?', [id]);
+  if (!p || (p.status !== 'aprobada' && p.user_id !== req.user.id && !isPrayerAdmin(req.user))) {
+    throw new HttpError(404, 'Peticion no encontrada.');
+  }
   const del = await db.query('DELETE FROM prayer_supports WHERE prayer_id=? AND user_id=?', [id, req.user.id]);
   if (!del.affectedRows) await db.query('INSERT IGNORE INTO prayer_supports (prayer_id, user_id) VALUES (?,?)', [id, req.user.id]);
   const n = (await db.one('SELECT COUNT(*) AS n FROM prayer_supports WHERE prayer_id=?', [id])).n;
@@ -607,6 +630,17 @@ async function managePrayer(req) {
 app.put('/api/prayers/:id/answered', requireUser, h(async (req, res) => {
   await managePrayer(req);
   await db.query('UPDATE prayers SET answered=? WHERE id=?', [(req.body || {}).answered ? 1 : 0, Number(req.params.id)]);
+  broadcast({ type: 'prayers' });
+  res.json({ ok: true });
+}));
+
+// Un pastor publica una peticion pendiente (o la deja solo para pastores).
+app.put('/api/prayers/:id/status', requireUser, requirePerm('oracion'), h(async (req, res) => {
+  const status = (req.body || {}).status;
+  if (!['aprobada', 'privada'].includes(status)) throw new HttpError(400, 'Estado invalido.');
+  const p = await db.one('SELECT id FROM prayers WHERE id=?', [Number(req.params.id)]);
+  if (!p) throw new HttpError(404, 'Peticion no encontrada.');
+  await db.query('UPDATE prayers SET status=? WHERE id=?', [status, p.id]);
   broadcast({ type: 'prayers' });
   res.json({ ok: true });
 }));
@@ -944,6 +978,12 @@ async function migrateUsers() {
   }
   // Los antiguos "admin" pasan a pastor.
   await db.query("UPDATE users SET role='pastor', perms=? WHERE role='admin'", [ROLE_PERMS.pastor.join(',')]);
+
+  // Peticiones de oracion con estado (aprobada / pendiente / privada).
+  const pcols = await db.query(
+    "SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'prayers' AND COLUMN_NAME = 'status'"
+  );
+  if (!pcols.length) await db.query("ALTER TABLE prayers ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'aprobada'");
 
   // Una sola vez: los pastores que ya existian reciben el permiso nuevo "fotos".
   if (!await db.one("SELECT k FROM app_meta WHERE k='perm_fotos'")) {
