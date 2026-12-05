@@ -253,7 +253,11 @@
           <h2 class="text-xl font-extrabold">Agenda de la iglesia</h2>
           <p class="text-sm text-slate-500">Cultos, actividades y cumpleanos</p>
         </div>
-        <button type="button" id="event-new" data-perm="eventos" class="btn-primary hidden"><i class="fa-solid fa-plus mr-1"></i>Nuevo evento</button>
+        <div class="flex gap-2 flex-wrap">
+          <button type="button" id="absent-btn" data-perm="miembros" class="btn-ghost border border-slate-200 bg-white hidden"><i class="fa-solid fa-user-clock"></i>Ausentes</button>
+          <button type="button" id="past-btn" data-perm="miembros" class="btn-ghost border border-slate-200 bg-white hidden"><i class="fa-solid fa-clock-rotate-left"></i>Pasados</button>
+          <button type="button" id="event-new" data-perm="eventos" class="btn-primary hidden"><i class="fa-solid fa-plus mr-1"></i>Nuevo evento</button>
+        </div>
       </div>
       <div class="grid lg:grid-cols-3 gap-6">
         <div id="events" class="lg:col-span-2 space-y-6 min-w-0"></div>

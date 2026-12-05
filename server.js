@@ -760,15 +760,83 @@ app.delete('/api/prayers/:id', requireUser, h(async (req, res) => {
 
 app.get('/api/events', requireUser, h(async (req, res) => {
   const past = req.query.past === '1';
+  const me = req.user.id;
   const rows = await db.query(
-    past
-      ? 'SELECT * FROM events WHERE starts_at < UTC_TIMESTAMP() ORDER BY starts_at DESC LIMIT 50'
-      : 'SELECT * FROM events WHERE starts_at >= UTC_TIMESTAMP() - INTERVAL 3 HOUR ORDER BY starts_at ASC LIMIT 100'
+    `SELECT e.*,
+       (SELECT COUNT(*) FROM event_rsvps r WHERE r.event_id = e.id AND r.answer = 'si') AS going,
+       (SELECT answer FROM event_rsvps r WHERE r.event_id = e.id AND r.user_id = ?) AS my_rsvp,
+       (SELECT COUNT(*) FROM attendance a WHERE a.event_id = e.id) AS present,
+       EXISTS(SELECT 1 FROM attendance a WHERE a.event_id = e.id AND a.user_id = ?) AS here
+     FROM events e ` +
+    (past
+      ? 'WHERE e.starts_at < UTC_TIMESTAMP() ORDER BY e.starts_at DESC LIMIT 50'
+      : 'WHERE e.starts_at >= UTC_TIMESTAMP() - INTERVAL 4 HOUR ORDER BY e.starts_at ASC LIMIT 100'),
+    [me, me]
   );
+  const pastoral = can(req.user, 'miembros');
   res.json(rows.map((e) => ({
     id: e.id, title: e.title, description: e.description, place: e.place,
-    kind: e.kind, starts_at: e.starts_at
+    kind: e.kind, starts_at: e.starts_at,
+    going: Number(e.going), myRsvp: e.my_rsvp || '', here: !!Number(e.here),
+    present: pastoral ? Number(e.present) : undefined
   })));
+}));
+
+// "Voy" / "No puedo" a un evento.
+app.post('/api/events/:id/rsvp', requireUser, h(async (req, res) => {
+  const id = Number(req.params.id);
+  const answer = (req.body || {}).answer;
+  const ev = await db.one('SELECT id FROM events WHERE id=?', [id]);
+  if (!ev) throw new HttpError(404, 'Evento no encontrado.');
+  await db.query('DELETE FROM event_rsvps WHERE event_id=? AND user_id=?', [id, req.user.id]);
+  if (answer === 'si' || answer === 'no') {
+    await db.query('INSERT INTO event_rsvps (event_id, user_id, answer) VALUES (?,?,?)', [id, req.user.id, answer]);
+  }
+  const going = (await db.one("SELECT COUNT(*) AS n FROM event_rsvps WHERE event_id=? AND answer='si'", [id])).n;
+  res.json({ myRsvp: answer === 'si' || answer === 'no' ? answer : '', going: Number(going) });
+}));
+
+// Asistencia: cada uno marca "Estoy presente" desde 1 hora antes hasta 4 horas despues del inicio.
+app.post('/api/events/:id/checkin', requireUser, h(async (req, res) => {
+  const ev = await db.one('SELECT id, starts_at FROM events WHERE id=?', [Number(req.params.id)]);
+  if (!ev) throw new HttpError(404, 'Evento no encontrado.');
+  const diff = Date.now() - new Date(ev.starts_at).getTime();
+  if (diff < -3600000 || diff > 4 * 3600000) throw new HttpError(400, 'La asistencia se marca durante el evento (desde 1 hora antes).');
+  await db.query('INSERT IGNORE INTO attendance (event_id, user_id) VALUES (?,?)', [ev.id, req.user.id]);
+  res.json({ here: true });
+}));
+
+// Pastores: quienes van, quienes asistieron, y marcar asistencia a mano.
+app.get('/api/events/:id/people', requireUser, requirePerm('miembros'), h(async (req, res) => {
+  const id = Number(req.params.id);
+  const rsvps = await db.query('SELECT user_id, answer FROM event_rsvps WHERE event_id=?', [id]);
+  const present = await db.query('SELECT user_id FROM attendance WHERE event_id=?', [id]);
+  res.json({ rsvps: rsvps.map((r) => ({ id: r.user_id, answer: r.answer })), present: present.map((r) => r.user_id) });
+}));
+
+app.put('/api/events/:id/attendance/:userId', requireUser, requirePerm('miembros'), h(async (req, res) => {
+  const id = Number(req.params.id);
+  const uid = Number(req.params.userId);
+  if (!await db.one('SELECT id FROM events WHERE id=?', [id])) throw new HttpError(404, 'Evento no encontrado.');
+  if ((req.body || {}).present) await db.query('INSERT IGNORE INTO attendance (event_id, user_id) VALUES (?,?)', [id, uid]);
+  else await db.query('DELETE FROM attendance WHERE event_id=? AND user_id=?', [id, uid]);
+  res.json({ ok: true });
+}));
+
+// Pastores: hermanos que no vienen a los cultos hace 3 semanas o mas.
+app.get('/api/attendance/absent', requireUser, requirePerm('miembros'), h(async (req, res) => {
+  const since = new Date(Date.now() - 21 * 86400000);
+  const cultos = await db.query(
+    "SELECT e.id FROM events e WHERE e.kind = 'culto' AND e.starts_at < UTC_TIMESTAMP() AND e.starts_at >= ? AND EXISTS(SELECT 1 FROM attendance a WHERE a.event_id = e.id)",
+    [since]
+  );
+  const rows = await db.query(
+    `SELECT u.id, u.name, u.avatar, u.phone,
+       (SELECT MAX(e.starts_at) FROM attendance a JOIN events e ON e.id = a.event_id WHERE a.user_id = u.id AND e.kind = 'culto') AS last_at
+     FROM users u WHERE u.status = 'activo' ORDER BY u.name`
+  );
+  const absent = rows.filter((u) => !u.last_at || new Date(u.last_at) < since);
+  res.json({ cultosConAsistencia: cultos.length, absent: absent.map((u) => ({ id: u.id, name: u.name, avatar: u.avatar, phone: u.phone, last_at: u.last_at })) });
 }));
 
 app.post('/api/events', requireUser, requirePerm('eventos'), h(async (req, res) => {
@@ -1121,6 +1189,20 @@ const short = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); retur
 const TZ = process.env.TZ || 'America/Santiago';
 const fmtWhen = (d) => new Date(d).toLocaleString('es-CL', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 
+// Recordatorio: un dia antes del evento, aviso a quienes dijeron "Voy".
+async function sendReminders() {
+  if (!dbReady) return;
+  const due = await db.query(
+    'SELECT id, title, place, starts_at FROM events WHERE reminded = 0 AND starts_at > UTC_TIMESTAMP() AND starts_at <= UTC_TIMESTAMP() + INTERVAL 24 HOUR'
+  );
+  for (const e of due) {
+    await db.query('UPDATE events SET reminded = 1 WHERE id = ?', [e.id]);
+    const going = new Set((await db.query("SELECT user_id FROM event_rsvps WHERE event_id=? AND answer='si'", [e.id])).map((r) => r.user_id));
+    if (going.size) pushTo((u) => going.has(u.id), { title: '⏰ Recordatorio: ' + e.title, body: fmtWhen(e.starts_at) + (e.place ? ' · ' + e.place : ''), url: '/#agenda', tag: 'remind-' + e.id });
+  }
+}
+setInterval(() => sendReminders().catch((e) => console.error('[recordatorios]', e.message)), 10 * 60 * 1000);
+
 /* -------------------------------------------------------------- estatico */
 
 const PUBLIC = path.join(__dirname, 'public');
@@ -1142,6 +1224,15 @@ function nextWeekday(weekday, hour, minute) {
   if (add === 0 && d < new Date()) add = 7;
   d.setDate(d.getDate() + add);
   return d;
+}
+
+// Agrega una columna si la base es de una version anterior (MySQL y PostgreSQL).
+async function ensureColumn(table, column, ddl) {
+  const found = await db.query(
+    'SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+    [table, column]
+  );
+  if (!found.length) await db.query('ALTER TABLE ' + table + ' ADD COLUMN ' + column + ' ' + ddl);
 }
 
 // Actualiza bases creadas con la version anterior (roles fijos con "admin").
@@ -1177,6 +1268,8 @@ async function migrateUsers() {
     "SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'channels' AND COLUMN_NAME = 'ministry'"
   );
   if (!ccols.length) await db.query("ALTER TABLE channels ADD COLUMN ministry VARCHAR(60) NOT NULL DEFAULT ''");
+
+  await ensureColumn('events', 'reminded', 'SMALLINT NOT NULL DEFAULT 0');
 
   // Una sola vez: los pastores que ya existian reciben el permiso nuevo "fotos".
   if (!await db.one("SELECT k FROM app_meta WHERE k='perm_fotos'")) {
@@ -1243,6 +1336,7 @@ async function connectDb() {
     dbReady = true;
     dbError = '';
     console.log('Base de datos lista (' + db.describe() + ')');
+    sendReminders().catch((e) => console.error('[recordatorios]', e.message));
   } catch (e) {
     dbError = (e.code ? e.code + ': ' : '') + (e.message || String(e));
     console.error('Base de datos no disponible (' + db.describe() + '): ' + dbError + ' — reintento en 10 s');
