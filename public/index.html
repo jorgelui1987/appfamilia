@@ -35,6 +35,7 @@
 <script src="/js/devotional.js" defer></script>
 <script src="/js/live.js" defer></script>
 <script src="/js/polls.js" defer></script>
+<script src="/js/gallery.js" defer></script>
 <script src="/js/main.js" defer></script>
 </head>
 <body class="bg-slate-100 text-slate-800 font-sans antialiased">
@@ -113,13 +114,14 @@
         <p class="text-[11px] text-blue-300 leading-tight">Comunidad privada</p>
       </div>
       <nav class="hidden md:flex flex-1 justify-center gap-1" aria-label="Secciones">
-        <button type="button" data-tab="inicio" class="nav-btn"><i class="fa-solid fa-house"></i>Inicio</button>
-        <button type="button" data-tab="chat" class="nav-btn relative"><i class="fa-solid fa-comments"></i>Chat<span class="chat-badge badge hidden"></span></button>
-        <button type="button" data-tab="biblia" class="nav-btn"><i class="fa-solid fa-book-open"></i>Biblia</button>
-        <button type="button" data-tab="oracion" class="nav-btn"><i class="fa-solid fa-hands-praying"></i>Oracion</button>
-        <button type="button" data-tab="agenda" class="nav-btn"><i class="fa-solid fa-calendar-days"></i>Agenda</button>
-        <button type="button" data-tab="predicas" class="nav-btn"><i class="fa-solid fa-book-bible"></i>Predicas</button>
-        <button type="button" data-tab="miembros" class="nav-btn relative"><i class="fa-solid fa-people-group"></i>Miembros<span class="pending-badge badge hidden"></span></button>
+        <button type="button" data-tab="inicio" title="Inicio" class="nav-btn"><i class="fa-solid fa-house"></i><span class="hidden xl:inline">Inicio</span></button>
+        <button type="button" data-tab="chat" title="Chat" class="nav-btn relative"><i class="fa-solid fa-comments"></i><span class="hidden xl:inline">Chat</span><span class="chat-badge badge hidden"></span></button>
+        <button type="button" data-tab="biblia" title="Biblia" class="nav-btn"><i class="fa-solid fa-book-open"></i><span class="hidden xl:inline">Biblia</span></button>
+        <button type="button" data-tab="oracion" title="Oracion" class="nav-btn"><i class="fa-solid fa-hands-praying"></i><span class="hidden xl:inline">Oracion</span></button>
+        <button type="button" data-tab="agenda" title="Agenda" class="nav-btn"><i class="fa-solid fa-calendar-days"></i><span class="hidden xl:inline">Agenda</span></button>
+        <button type="button" data-tab="predicas" title="Predicas" class="nav-btn"><i class="fa-solid fa-book-bible"></i><span class="hidden xl:inline">Predicas</span></button>
+        <button type="button" data-tab="fotos" title="Fotos" class="nav-btn"><i class="fa-solid fa-images"></i><span class="hidden xl:inline">Fotos</span></button>
+        <button type="button" data-tab="miembros" title="Miembros" class="nav-btn relative"><i class="fa-solid fa-people-group"></i><span class="hidden xl:inline">Miembros</span><span class="pending-badge badge hidden"></span></button>
       </nav>
       <button type="button" id="install-btn" class="hidden text-xs font-bold px-3 py-2 rounded-xl bg-amber-400 text-blue-950"><i class="fa-solid fa-download mr-1"></i>Instalar</button>
       <button type="button" id="me-btn" class="flex items-center gap-2 rounded-full hover:bg-white/10 p-1 pr-2" aria-label="Mi perfil">
@@ -295,6 +297,18 @@
       <div id="sermons" class="grid md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
     </section>
 
+    <!-- FOTOS -->
+    <section id="view-fotos" class="view hidden space-y-4">
+      <div id="gallery-head" class="card p-5 flex flex-wrap gap-3 items-center justify-between">
+        <div>
+          <h2 class="text-xl font-extrabold">Galeria de fotos</h2>
+          <p class="text-sm text-slate-500">Recuerdos de los eventos de la iglesia</p>
+        </div>
+        <button type="button" id="gallery-new" class="btn-primary hidden"><i class="fa-solid fa-plus mr-1"></i>Nuevo album</button>
+      </div>
+      <div id="gallery" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4"></div>
+    </section>
+
     <!-- MIEMBROS -->
     <section id="view-miembros" class="view hidden space-y-4">
       <div class="card p-5 flex flex-wrap gap-3 items-center justify-between">
@@ -315,14 +329,13 @@
   </main>
 
   <!-- Navegacion movil -->
-  <nav class="md:hidden fixed bottom-0 inset-x-0 z-30 bg-blue-950/95 backdrop-blur text-blue-200 grid grid-cols-7" style="padding-bottom: env(safe-area-inset-bottom)" aria-label="Secciones">
+  <nav class="md:hidden fixed bottom-0 inset-x-0 z-30 bg-blue-950/95 backdrop-blur text-blue-200 grid grid-cols-6" style="padding-bottom: env(safe-area-inset-bottom)" aria-label="Secciones">
     <button type="button" data-tab="inicio" class="mob-btn"><i class="fa-solid fa-house"></i>Inicio</button>
     <button type="button" data-tab="chat" class="mob-btn relative"><i class="fa-solid fa-comments"></i>Chat<span class="chat-badge badge hidden"></span></button>
     <button type="button" data-tab="biblia" class="mob-btn"><i class="fa-solid fa-book-open"></i>Biblia</button>
     <button type="button" data-tab="oracion" class="mob-btn"><i class="fa-solid fa-hands-praying"></i>Oracion</button>
     <button type="button" data-tab="agenda" class="mob-btn"><i class="fa-solid fa-calendar-days"></i>Agenda</button>
-    <button type="button" data-tab="predicas" class="mob-btn"><i class="fa-solid fa-book-bible"></i>Predicas</button>
-    <button type="button" data-tab="miembros" class="mob-btn relative"><i class="fa-solid fa-people-group"></i>Miembros<span class="pending-badge badge hidden"></span></button>
+    <button type="button" id="more-btn" class="mob-btn relative"><i class="fa-solid fa-ellipsis"></i>Mas<span class="pending-badge badge hidden"></span></button>
   </nav>
 </div>
 

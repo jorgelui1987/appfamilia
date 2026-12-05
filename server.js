@@ -828,6 +828,69 @@ app.delete('/api/polls/:id', requireUser, requirePerm('anuncios'), h(async (req,
   res.json({ ok: true });
 }));
 
+/* ------------------------------------------------------- galeria de fotos */
+
+// Albumes por evento. Solo quien tiene el permiso "fotos" (pastores) crea y sube.
+const imageId = (url) => Number((/^\/img\/(\d+)$/.exec(url || '') || [])[1] || 0);
+
+app.get('/api/albums', requireUser, h(async (req, res) => {
+  const rows = await db.query(
+    `SELECT a.*, (SELECT COUNT(*) FROM album_photos p WHERE p.album_id = a.id) AS n,
+            (SELECT p.image FROM album_photos p WHERE p.album_id = a.id ORDER BY p.id LIMIT 1) AS cover
+       FROM albums a ORDER BY a.day DESC, a.id DESC LIMIT 200`);
+  res.json(rows.map((a) => ({ id: a.id, title: a.title, description: a.description, day: a.day, count: Number(a.n), cover: a.cover || '' })));
+}));
+
+app.get('/api/albums/:id', requireUser, h(async (req, res) => {
+  const a = await db.one('SELECT * FROM albums WHERE id=?', [Number(req.params.id)]);
+  if (!a) throw new HttpError(404, 'Album no encontrado.');
+  const photos = await db.query('SELECT id, image FROM album_photos WHERE album_id=? ORDER BY id', [a.id]);
+  res.json({ id: a.id, title: a.title, description: a.description, day: a.day, photos });
+}));
+
+app.post('/api/albums', requireUser, requirePerm('fotos'), h(async (req, res) => {
+  const b = req.body || {};
+  const title = str(b.title, 120);
+  const day = str(b.day, 10);
+  if (title.length < 3) throw new HttpError(400, 'Escribe el nombre del album.');
+  if (day && !validDate(day)) throw new HttpError(400, 'Fecha invalida.');
+  const r = await db.query('INSERT INTO albums (title, description, day, user_id) VALUES (?,?,?,?)', [title, str(b.description, 500), day, req.user.id]);
+  broadcast({ type: 'albums', by: req.user.id });
+  res.status(201).json({ id: r.insertId });
+}));
+
+app.post('/api/albums/:id/photos', requireUser, requirePerm('fotos'), h(async (req, res) => {
+  const a = await db.one('SELECT id, title FROM albums WHERE id=?', [Number(req.params.id)]);
+  if (!a) throw new HttpError(404, 'Album no encontrado.');
+  const images = (Array.isArray((req.body || {}).images) ? req.body.images : []).filter((u) => imageId(u)).slice(0, 50);
+  if (!images.length) throw new HttpError(400, 'No hay fotos para agregar.');
+  const before = Number((await db.one('SELECT COUNT(*) AS n FROM album_photos WHERE album_id=?', [a.id])).n);
+  for (const img of images) await db.query('INSERT INTO album_photos (album_id, image, user_id) VALUES (?,?,?)', [a.id, img, req.user.id]);
+  broadcast({ type: 'albums', by: req.user.id });
+  // Avisa solo la primera vez que el album recibe fotos, para no llenar de notificaciones.
+  if (!before) pushTo(null, { title: '📷 Nuevas fotos: ' + a.title, body: images.length + (images.length === 1 ? ' foto' : ' fotos') + ' en la galeria', url: '/#fotos', tag: 'album-' + a.id }, req.user.id);
+  res.status(201).json({ ok: true, added: images.length });
+}));
+
+app.delete('/api/photos/:id', requireUser, requirePerm('fotos'), h(async (req, res) => {
+  const p = await db.one('SELECT id, image FROM album_photos WHERE id=?', [Number(req.params.id)]);
+  if (!p) throw new HttpError(404, 'Foto no encontrada.');
+  await db.query('DELETE FROM album_photos WHERE id=?', [p.id]);
+  if (imageId(p.image)) await db.query('DELETE FROM images WHERE id=?', [imageId(p.image)]);
+  broadcast({ type: 'albums' });
+  res.json({ ok: true });
+}));
+
+app.delete('/api/albums/:id', requireUser, requirePerm('fotos'), h(async (req, res) => {
+  const id = Number(req.params.id);
+  const photos = await db.query('SELECT image FROM album_photos WHERE album_id=?', [id]);
+  const ids = photos.map((p) => imageId(p.image)).filter(Boolean);
+  await db.query('DELETE FROM albums WHERE id=?', [id]);
+  if (ids.length) await db.query('DELETE FROM images WHERE id IN (?)', [ids]);
+  broadcast({ type: 'albums' });
+  res.json({ ok: true });
+}));
+
 /* -------------------------------------------------------------- prayers */
 
 /* Estados de una peticion:

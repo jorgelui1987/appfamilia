@@ -2,7 +2,9 @@
 /* Arranque: sesion, navegacion entre secciones y tiempo real. */
 App.main = (function () {
   const { $, $$, avatar, toast } = App.ui;
-  const TABS = ['inicio', 'chat', 'biblia', 'oracion', 'agenda', 'predicas', 'miembros'];
+  const TABS = ['inicio', 'chat', 'biblia', 'oracion', 'agenda', 'predicas', 'fotos', 'miembros'];
+  // En el celular estas secciones van dentro del boton "Mas".
+  const MORE = [['predicas', 'fa-book-bible', 'Predicas'], ['fotos', 'fa-images', 'Fotos'], ['miembros', 'fa-people-group', 'Miembros']];
   let tab = 'inicio';
   let stream = null;
   let started = false;
@@ -18,6 +20,9 @@ App.main = (function () {
     window.scrollTo(0, 0);
     if (name === 'chat') App.chat.onVisible();
     if (name === 'biblia') App.bible.show();
+    if (name === 'fotos') App.gallery.show();
+    const more = document.getElementById('more-btn');
+    if (more) more.classList.toggle('active', MORE.some((m) => m[0] === name));
   }
 
   function setMe(user) {
@@ -129,6 +134,7 @@ App.main = (function () {
         case 'devotional': App.devotional.load(); break;
         case 'live': App.live.load(); break;
         case 'polls': if (!mine) App.polls.load(); break;
+        case 'albums': if (!mine) App.gallery.load(); break;
         case 'me': refreshMe(); break;
         case 'pending':
           App.members.load();
@@ -252,6 +258,7 @@ App.main = (function () {
     App.devotional.init();
     App.live.init();
     App.polls.init();
+    App.gallery.init();
     setupPwa();
 
     $$('[data-tab]').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
@@ -261,6 +268,19 @@ App.main = (function () {
     });
     $('#me-btn').addEventListener('click', App.members.openProfile);
     $('#push-enable').addEventListener('click', askNotifications);
+    $('#more-btn').addEventListener('click', () => {
+      const pending = Number(($('.pending-badge') || {}).textContent) || 0;
+      App.ui.openModal(App.ui.modalHeader('Mas secciones', 'fa-ellipsis') +
+        '<div class="p-4 grid grid-cols-3 gap-3">' + MORE.map(([t, icon, label]) =>
+          '<button type="button" data-more="' + t + '" class="relative flex flex-col items-center gap-2 p-4 rounded-2xl ' + (tab === t ? 'bg-blue-900 text-amber-300' : 'bg-slate-100 text-slate-700') + '">' +
+          '<i class="fa-solid ' + icon + ' text-2xl"></i><span class="text-sm font-bold">' + label + '</span>' +
+          (t === 'miembros' && pending ? '<span class="absolute top-2 right-2 min-w-[1.25rem] h-5 px-1 rounded-full bg-rose-600 text-white text-[11px] font-bold flex items-center justify-center">' + pending + '</span>' : '') +
+          '</button>').join('') + '</div>',
+        (box) => box.addEventListener('click', (e) => {
+          const b = e.target.closest('[data-more]');
+          if (b) { App.ui.closeModal(); go(b.dataset.more); }
+        }));
+    });
     // Al tocar una notificacion con la app abierta, ir a la seccion correspondiente.
     if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => {
       if (e.data && e.data.type === 'open' && App.state.me) go(String(e.data.url).split('#')[1] || 'inicio');
