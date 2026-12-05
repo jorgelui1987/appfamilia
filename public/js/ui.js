@@ -19,7 +19,8 @@ App.PERMS = [
   ['moderar', 'fa-shield-halved', 'Moderar el muro (borrar publicaciones y comentarios)'],
   ['oracion', 'fa-hands-praying', 'Gestionar todas las peticiones de oracion'],
   ['telefonos', 'fa-phone', 'Ver telefonos de los miembros'],
-  ['miembros', 'fa-user-check', 'Aprobar, suspender y gestionar miembros']
+  ['miembros', 'fa-user-check', 'Aprobar, suspender y gestionar miembros'],
+  ['fotos', 'fa-image', 'Subir fotos al muro']
 ];
 App.ROLE_PERMS = {
   pastor: App.PERMS.map((p) => p[0]),

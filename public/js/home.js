@@ -131,27 +131,32 @@ App.home = (function () {
 
   function openComposer() {
     const leader = App.can('anuncios');
+    // Solo pastores, Super Admin o quien tenga el permiso pueden subir fotos.
+    const photos = App.can('fotos');
+    const kinds = (leader ? 1 : 0) + 1 + (photos ? 1 : 0);
     let image = '';
     App.ui.openModal(
       App.ui.modalHeader('Nueva publicacion', 'fa-pen-to-square') +
       '<form id="composer" class="p-5 space-y-4">' +
-        '<div class="grid grid-cols-' + (leader ? 3 : 2) + ' gap-2">' +
+        '<div class="grid grid-cols-' + kinds + ' gap-2' + (kinds === 1 ? ' hidden' : '') + '">' +
           (leader ? '<label class="kind-opt"><input type="radio" name="kind" value="anuncio" class="peer sr-only" /><span class="kind-pill"><i class="fa-solid fa-bullhorn"></i>Anuncio</span></label>' : '') +
           '<label class="kind-opt"><input type="radio" name="kind" value="testimonio" class="peer sr-only" checked /><span class="kind-pill"><i class="fa-solid fa-heart"></i>Testimonio</span></label>' +
-          '<label class="kind-opt"><input type="radio" name="kind" value="foto" class="peer sr-only" /><span class="kind-pill"><i class="fa-solid fa-image"></i>Foto</span></label>' +
+          (photos ? '<label class="kind-opt"><input type="radio" name="kind" value="foto" class="peer sr-only" /><span class="kind-pill"><i class="fa-solid fa-image"></i>Foto</span></label>' : '') +
         '</div>' +
         '<textarea name="text" rows="4" maxlength="2000" class="field" placeholder="Que quieres compartir con la iglesia?" aria-label="Texto de la publicacion"></textarea>' +
         '<div id="composer-preview" class="hidden relative rounded-2xl overflow-hidden bg-slate-900"><img alt="Vista previa" class="w-full max-h-72 object-contain" />' +
           '<button type="button" id="composer-remove" class="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/60 text-white" aria-label="Quitar foto"><i class="fa-solid fa-xmark"></i></button></div>' +
         '<div class="flex items-center justify-between gap-2">' +
-          '<button type="button" id="composer-photo" class="btn-ghost"><i class="fa-solid fa-image text-emerald-600"></i>Agregar foto</button>' +
-          '<input type="file" id="composer-file" accept="image/*" class="hidden" />' +
+          (photos
+            ? '<button type="button" id="composer-photo" class="btn-ghost"><i class="fa-solid fa-image text-emerald-600"></i>Agregar foto</button>' +
+              '<input type="file" id="composer-file" accept="image/*" class="hidden" />'
+            : '<p class="text-xs text-slate-400"><i class="fa-solid fa-circle-info mr-1"></i>Las fotos del muro las publican los pastores.</p>') +
           '<button type="submit" class="btn-primary">Publicar</button>' +
         '</div></form>',
       (box) => {
         const form = $('#composer', box);
-        $('#composer-photo', box).addEventListener('click', () => $('#composer-file', box).click());
-        $('#composer-file', box).addEventListener('change', async (e) => {
+        if (photos) $('#composer-photo', box).addEventListener('click', () => $('#composer-file', box).click());
+        if (photos) $('#composer-file', box).addEventListener('change', async (e) => {
           const file = e.target.files[0];
           e.target.value = '';
           if (!file) return;

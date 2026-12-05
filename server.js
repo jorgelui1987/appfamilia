@@ -29,7 +29,7 @@ app.use((req, res, next) => {
    - pastor / lider / miembro: arrancan con los permisos de su rol y el
      Super Admin puede dar o quitar permisos persona por persona. */
 const ROLES = ['miembro', 'lider', 'pastor'];
-const PERMS = ['anuncios', 'eventos', 'predicas', 'grupos', 'moderar', 'oracion', 'telefonos', 'miembros'];
+const PERMS = ['anuncios', 'eventos', 'predicas', 'grupos', 'moderar', 'oracion', 'telefonos', 'miembros', 'fotos'];
 const ROLE_PERMS = {
   pastor: PERMS.slice(),
   lider: ['anuncios', 'eventos', 'predicas', 'grupos'],
@@ -121,7 +121,7 @@ function requireUser(req, res, next) {
 const PERM_NAMES = {
   anuncios: 'publicar anuncios', eventos: 'gestionar eventos', predicas: 'gestionar predicas',
   grupos: 'gestionar grupos de chat', moderar: 'moderar el muro', oracion: 'gestionar peticiones de oracion',
-  telefonos: 'ver telefonos', miembros: 'gestionar miembros'
+  telefonos: 'ver telefonos', miembros: 'gestionar miembros', fotos: 'subir fotos al muro'
 };
 function requirePerm(perm) {
   return (req, res, next) => {
@@ -413,8 +413,10 @@ app.post('/api/posts', requireUser, h(async (req, res) => {
   const image = str(b.image, 255);
   let kind = ['anuncio', 'testimonio', 'foto'].includes(b.kind) ? b.kind : 'foto';
   if (kind === 'anuncio' && !can(req.user, 'anuncios')) kind = 'testimonio';
+  if (kind === 'foto' && !can(req.user, 'fotos')) kind = 'testimonio';
   if (!text && !image) throw new HttpError(400, 'Escribe algo o agrega una foto.');
   if (image && !/^\/img\/\d+$/.test(image)) throw new HttpError(400, 'Foto invalida.');
+  if (image && !can(req.user, 'fotos')) throw new HttpError(403, 'Solo los pastores (o quien autorice el Super Admin) pueden subir fotos al muro.');
   const r = await db.query('INSERT INTO posts (user_id, kind, text, image) VALUES (?,?,?,?)',
     [req.user.id, kind, text, image]);
   broadcast({ type: 'posts', by: req.user.id });
@@ -806,6 +808,16 @@ async function migrateUsers() {
   }
   // Los antiguos "admin" pasan a pastor.
   await db.query("UPDATE users SET role='pastor', perms=? WHERE role='admin'", [ROLE_PERMS.pastor.join(',')]);
+
+  // Una sola vez: los pastores que ya existian reciben el permiso nuevo "fotos".
+  if (!await db.one("SELECT k FROM app_meta WHERE k='perm_fotos'")) {
+    const pastors = await db.query("SELECT id, perms FROM users WHERE role='pastor'");
+    for (const p of pastors) {
+      const perms = String(p.perms || '').split(',').filter(Boolean);
+      if (!perms.includes('fotos')) await db.query('UPDATE users SET perms=? WHERE id=?', [perms.concat('fotos').join(','), p.id]);
+    }
+    await db.query("INSERT INTO app_meta (k, v) VALUES ('perm_fotos', 'ok')");
+  }
 }
 
 async function initDb() {

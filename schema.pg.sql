@@ -110,3 +110,8 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_messages_channel ON messages(channel_id, id);
+
+CREATE TABLE IF NOT EXISTS app_meta (
+  k VARCHAR(40) PRIMARY KEY,
+  v VARCHAR(255) NOT NULL DEFAULT ''
+);
