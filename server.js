@@ -731,6 +731,103 @@ app.delete('/api/devotionals/:id', requireUser, requirePerm('predicas'), h(async
   res.json({ ok: true });
 }));
 
+/* ------------------------------------------------- transmision en vivo */
+
+// El pastor avisa que estan transmitiendo (YouTube, Facebook...) y aparece un aviso en Inicio.
+async function metaGet(k) { const r = await db.one('SELECT v FROM app_meta WHERE k=?', [k]); return r ? r.v : ''; }
+async function metaSet(k, v) {
+  await db.query('DELETE FROM app_meta WHERE k=?', [k]);
+  await db.query('INSERT INTO app_meta (k, v) VALUES (?,?)', [k, String(v).slice(0, 255)]);
+}
+
+app.get('/api/live', requireUser, h(async (req, res) => {
+  res.json({ on: (await metaGet('live_on')) === '1', url: await metaGet('live_url'), title: await metaGet('live_title') });
+}));
+
+app.put('/api/live', requireUser, requirePerm('anuncios'), h(async (req, res) => {
+  const b = req.body || {};
+  const on = !!b.on;
+  const url = str(b.url, 255);
+  const title = str(b.title, 100) || 'Culto en vivo';
+  if (on && !/^https?:\/\/\S+$/.test(url)) throw new HttpError(400, 'Pega el enlace de la transmision (YouTube, Facebook...).');
+  const wasOn = (await metaGet('live_on')) === '1';
+  await metaSet('live_on', on ? '1' : '0');
+  if (url) await metaSet('live_url', url);
+  await metaSet('live_title', title);
+  broadcast({ type: 'live' });
+  if (on && !wasOn) pushTo(null, { title: '🔴 Estamos en vivo', body: title + ' · Toca para verlo', url: '/#inicio', tag: 'live' }, req.user.id);
+  res.json({ ok: true });
+}));
+
+/* ------------------------------------------------------------- encuestas */
+
+async function pollsFor(userId) {
+  const polls = await db.query(
+    `SELECT * FROM polls WHERE closed = 0 AND (closes_at IS NULL OR closes_at > UTC_TIMESTAMP())
+        OR created_at > UTC_TIMESTAMP() - INTERVAL 336 HOUR
+      ORDER BY id DESC LIMIT 10`);
+  if (!polls.length) return [];
+  const ids = polls.map((p) => p.id);
+  const opts = await db.query('SELECT id, poll_id, text FROM poll_options WHERE poll_id IN (?) ORDER BY pos, id', [ids]);
+  const counts = await db.query('SELECT option_id, COUNT(*) AS n FROM poll_votes WHERE poll_id IN (?) GROUP BY option_id', [ids]);
+  const voters = await db.query('SELECT poll_id, COUNT(DISTINCT user_id) AS n FROM poll_votes WHERE poll_id IN (?) GROUP BY poll_id', [ids]);
+  const mine = await db.query('SELECT option_id FROM poll_votes WHERE poll_id IN (?) AND user_id = ?', [ids, userId]);
+  const cnt = {}; counts.forEach((c) => { cnt[c.option_id] = Number(c.n); });
+  const vt = {}; voters.forEach((v) => { vt[v.poll_id] = Number(v.n); });
+  const my = new Set(mine.map((m) => m.option_id));
+  const now = Date.now();
+  return polls.map((p) => ({
+    id: p.id, question: p.question, multi: !!Number(p.multi), closes_at: p.closes_at, created_at: p.created_at,
+    open: !Number(p.closed) && (!p.closes_at || new Date(p.closes_at).getTime() > now),
+    voters: vt[p.id] || 0,
+    options: opts.filter((o) => o.poll_id === p.id).map((o) => ({ id: o.id, text: o.text, votes: cnt[o.id] || 0, mine: my.has(o.id) }))
+  }));
+}
+
+app.get('/api/polls', requireUser, h(async (req, res) => res.json(await pollsFor(req.user.id))));
+
+app.post('/api/polls', requireUser, requirePerm('anuncios'), h(async (req, res) => {
+  const b = req.body || {};
+  const question = str(b.question, 200);
+  const options = (Array.isArray(b.options) ? b.options : []).map((o) => str(o, 100)).filter(Boolean);
+  if (question.length < 5) throw new HttpError(400, 'Escribe la pregunta.');
+  if (options.length < 2) throw new HttpError(400, 'Agrega al menos 2 opciones.');
+  if (options.length > 8) throw new HttpError(400, 'Maximo 8 opciones.');
+  const days = Math.min(Math.max(Number(b.days) || 0, 0), 60);
+  const closes = days ? new Date(Date.now() + days * 86400000) : null;
+  const r = await db.query('INSERT INTO polls (question, multi, closes_at, user_id) VALUES (?,?,?,?)', [question, b.multi ? 1 : 0, closes, req.user.id]);
+  for (let i = 0; i < options.length; i++) await db.query('INSERT INTO poll_options (poll_id, text, pos) VALUES (?,?,?)', [r.insertId, options[i], i]);
+  broadcast({ type: 'polls', by: req.user.id });
+  pushTo(null, { title: '📊 Nueva encuesta', body: question, url: '/#inicio', tag: 'poll' }, req.user.id);
+  res.status(201).json({ id: r.insertId });
+}));
+
+app.post('/api/polls/:id/vote', requireUser, h(async (req, res) => {
+  const id = Number(req.params.id);
+  const p = (await pollsFor(req.user.id)).find((x) => x.id === id);
+  if (!p) throw new HttpError(404, 'Encuesta no encontrada.');
+  if (!p.open) throw new HttpError(400, 'Esta encuesta ya cerro.');
+  const valid = new Set(p.options.map((o) => o.id));
+  let chosen = [...new Set((Array.isArray((req.body || {}).options) ? req.body.options : []).map(Number))].filter((o) => valid.has(o));
+  if (!p.multi) chosen = chosen.slice(0, 1);
+  await db.query('DELETE FROM poll_votes WHERE poll_id=? AND user_id=?', [id, req.user.id]);
+  for (const o of chosen) await db.query('INSERT INTO poll_votes (poll_id, option_id, user_id) VALUES (?,?,?)', [id, o, req.user.id]);
+  broadcast({ type: 'polls', by: req.user.id });
+  res.json((await pollsFor(req.user.id)).find((x) => x.id === id));
+}));
+
+app.put('/api/polls/:id/close', requireUser, requirePerm('anuncios'), h(async (req, res) => {
+  await db.query('UPDATE polls SET closed=1 WHERE id=?', [Number(req.params.id)]);
+  broadcast({ type: 'polls' });
+  res.json({ ok: true });
+}));
+
+app.delete('/api/polls/:id', requireUser, requirePerm('anuncios'), h(async (req, res) => {
+  await db.query('DELETE FROM polls WHERE id=?', [Number(req.params.id)]);
+  broadcast({ type: 'polls' });
+  res.json({ ok: true });
+}));
+
 /* -------------------------------------------------------------- prayers */
 
 /* Estados de una peticion:

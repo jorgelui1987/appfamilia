@@ -33,6 +33,8 @@
 <script src="/js/members.js" defer></script>
 <script src="/js/bible.js" defer></script>
 <script src="/js/devotional.js" defer></script>
+<script src="/js/live.js" defer></script>
+<script src="/js/polls.js" defer></script>
 <script src="/js/main.js" defer></script>
 </head>
 <body class="bg-slate-100 text-slate-800 font-sans antialiased">
@@ -150,12 +152,18 @@
           <button type="button" id="push-enable" class="btn-gold shrink-0">Activar</button>
           <button type="button" id="push-dismiss" class="w-8 h-8 rounded-full text-slate-400 hover:bg-amber-100 shrink-0" aria-label="Ahora no"><i class="fa-solid fa-xmark"></i></button>
         </div>
+        <div id="live-banner" class="hidden"></div>
         <div class="card p-4">
           <div class="flex gap-3">
             <span id="composer-avatar"></span>
             <button type="button" id="composer-open" class="flex-1 text-left bg-slate-100 hover:bg-slate-200 text-slate-500 rounded-full px-4 text-sm">Comparte una bendicion, testimonio o foto...</button>
           </div>
+          <div data-perm="anuncios" class="hidden mt-3 pt-3 border-t border-slate-100 flex gap-2">
+            <button type="button" id="poll-new" class="flex-1 btn-ghost text-sm"><i class="fa-solid fa-square-poll-vertical text-indigo-600"></i>Encuesta</button>
+            <button type="button" id="live-admin" class="flex-1 btn-ghost text-sm"><i class="fa-solid fa-tower-broadcast text-rose-600"></i>En vivo</button>
+          </div>
         </div>
+        <div id="polls" class="space-y-4"></div>
         <div class="flex gap-2 overflow-x-auto no-scrollbar" role="group" aria-label="Filtrar publicaciones">
           <button type="button" data-feed-filter="all" class="chip chip-active">Todo</button>
           <button type="button" data-feed-filter="anuncio" class="chip"><i class="fa-solid fa-bullhorn"></i>Anuncios</button>

@@ -1,10 +1,10 @@
 'use strict';
 /* Service worker: permite instalar la app y abrirla aunque falle la red. */
-const CACHE = 'mi-iglesia-v14';
+const CACHE = 'mi-iglesia-v15';
 const CORE = [
   '/', '/index.html', '/manifest.webmanifest', '/css/styles.css',
   '/js/ui.js', '/js/api.js', '/js/verses.js', '/js/auth.js', '/js/home.js', '/js/chat.js',
-  '/js/prayers.js', '/js/agenda.js', '/js/sermons.js', '/js/members.js', '/js/bible.js', '/js/devotional.js', '/js/main.js',
+  '/js/prayers.js', '/js/agenda.js', '/js/sermons.js', '/js/members.js', '/js/bible.js', '/js/devotional.js', '/js/live.js', '/js/polls.js', '/js/main.js',
   '/icons/icon-192.png', '/icons/icon-512.png'
 ];
 
