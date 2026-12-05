@@ -6,7 +6,7 @@ App.state = {
   me: null,
   members: [],
   online: new Set(),
-  churchName: 'Mi Iglesia'
+  churchName: 'Dios es Amor'
 };
 
 App.MINISTRIES = ['', 'Pastoral', 'Alabanza', 'Jovenes', 'Ninos', 'Damas', 'Varones', 'Intercesion', 'Diaconado', 'Evangelismo', 'Multimedia', 'Ujieres'];

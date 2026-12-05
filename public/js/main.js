@@ -203,6 +203,7 @@ App.main = (function () {
     try {
       const cfg = await App.api.get('/api/config');
       App.state.churchName = cfg.churchName;
+      App.state.phoneVerify = !!cfg.phoneVerify;
       document.title = cfg.churchName;
       $$('.church-name').forEach((el) => { el.textContent = cfg.churchName; });
     } catch (e) { /* se usa el nombre por defecto */ }

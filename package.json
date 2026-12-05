@@ -1,7 +1,7 @@
 {
   "name": "mi-iglesia",
   "version": "1.0.0",
-  "description": "Mi Iglesia - App privada para la congregacion: muro, chat, oracion, agenda y predicas",
+  "description": "Dios es Amor - App privada para la congregacion: muro, chat, oracion, agenda y predicas",
   "main": "server.js",
   "type": "commonjs",
   "private": true,

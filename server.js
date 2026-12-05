@@ -10,7 +10,7 @@ const db = require('./db');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
-const CHURCH_NAME = process.env.CHURCH_NAME || 'Mi Iglesia';
+const CHURCH_NAME = process.env.CHURCH_NAME || 'Dios es Amor';
 let dbReady = false;
 let dbError = 'Conectando...';
 
@@ -160,7 +160,55 @@ function registerFailure(ip) {
   failedLogins.set(ip, f);
 }
 
-app.get('/api/config', (req, res) => res.json({ churchName: CHURCH_NAME }));
+/* Verificacion del telefono por WhatsApp al registrarse.
+   Se activa al definir WHATSAPP_TOKEN y WHATSAPP_PHONE_ID (WhatsApp Cloud API de Meta)
+   y una plantilla de "Autenticacion" aprobada (WHATSAPP_TEMPLATE, por defecto "codigo_verificacion").
+   PHONE_VERIFY_DEBUG=1 solo para pruebas: escribe el codigo en el log en vez de enviarlo. */
+const WA = {
+  token: process.env.WHATSAPP_TOKEN || '',
+  phoneId: process.env.WHATSAPP_PHONE_ID || '',
+  template: process.env.WHATSAPP_TEMPLATE || 'codigo_verificacion',
+  lang: process.env.WHATSAPP_LANG || 'es',
+  copyButton: process.env.WHATSAPP_COPY_BUTTON !== '0',
+  debug: process.env.PHONE_VERIFY_DEBUG === '1'
+};
+const PHONE_VERIFY = !!(WA.token && WA.phoneId) || WA.debug;
+const phoneCodes = new Map(); // telefono -> { hash, expires, attempts, sends: [fechas] }
+const codeIps = new Map();    // ip -> [fechas]
+const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
+
+async function sendWhatsAppCode(phone, code) {
+  if (!WA.token || !WA.phoneId) {
+    console.log('[verificacion] codigo para ' + phone + ': ' + code);
+    return;
+  }
+  const components = [{ type: 'body', parameters: [{ type: 'text', text: code }] }];
+  if (WA.copyButton) components.push({ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: code }] });
+  let r;
+  try {
+    r = await fetch('https://graph.facebook.com/v21.0/' + WA.phoneId + '/messages', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + WA.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to: phone.replace(/\D/g, ''),
+        type: 'template',
+        template: { name: WA.template, language: { code: WA.lang }, components }
+      }),
+      signal: AbortSignal.timeout(15000)
+    });
+  } catch (e) {
+    console.error('[whatsapp]', e.message);
+    throw new HttpError(502, 'No se pudo enviar el codigo por WhatsApp. Intenta de nuevo en un momento.');
+  }
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    console.error('[whatsapp]', r.status, JSON.stringify(j.error || j));
+    throw new HttpError(502, 'WhatsApp no pudo entregar el codigo. Revisa que el numero tenga WhatsApp.');
+  }
+}
+
+app.get('/api/config', (req, res) => res.json({ churchName: CHURCH_NAME, phoneVerify: PHONE_VERIFY }));
 
 app.get('/api/health', (req, res) => {
   if (dbReady) return res.json({ ok: true, db: 'up' });
@@ -183,6 +231,48 @@ function dbHint() {
   return '';
 }
 
+app.post('/api/auth/send-code', h(async (req, res) => {
+  if (!PHONE_VERIFY) throw new HttpError(400, 'La verificacion por WhatsApp no esta activada.');
+  const b = req.body || {};
+  const phone = normPhone(b.prefix, b.phone);
+  if (!phone) throw new HttpError(400, 'Numero de telefono invalido.');
+  if (await db.one('SELECT id FROM users WHERE phone = ?', [phone])) {
+    throw new HttpError(409, 'Ese numero ya esta registrado. Inicia sesion.');
+  }
+  const now = Date.now();
+  const hour = 60 * 60 * 1000;
+  const ipSends = (codeIps.get(req.ip) || []).filter((t) => now - t < hour);
+  if (ipSends.length >= 10) throw new HttpError(429, 'Demasiados codigos pedidos. Espera un rato.');
+  const prev = phoneCodes.get(phone);
+  const sends = prev ? prev.sends.filter((t) => now - t < hour) : [];
+  if (sends.length && now - sends[sends.length - 1] < 60 * 1000) {
+    throw new HttpError(429, 'Espera un minuto antes de pedir otro codigo.');
+  }
+  if (sends.length >= 5) throw new HttpError(429, 'Demasiados codigos para este numero. Espera una hora.');
+
+  const code = String(crypto.randomInt(100000, 1000000));
+  await sendWhatsAppCode(phone, code);
+  sends.push(now);
+  ipSends.push(now);
+  codeIps.set(req.ip, ipSends);
+  phoneCodes.set(phone, { hash: sha(phone + ':' + code), expires: now + 10 * 60 * 1000, attempts: 0, sends });
+  res.json({ ok: true, phone });
+}));
+
+// Revisa el codigo enviado por WhatsApp (5 intentos, vence en 10 minutos).
+function checkPhoneCode(phone, code) {
+  const e = phoneCodes.get(phone);
+  if (!e || !e.hash) throw new HttpError(400, 'Primero pide el codigo de verificacion.');
+  if (Date.now() > e.expires) throw new HttpError(400, 'El codigo vencio. Pide uno nuevo.');
+  if (e.attempts >= 5) throw new HttpError(429, 'Demasiados intentos. Pide un codigo nuevo.');
+  const ok = /^\d{6}$/.test(code) &&
+    crypto.timingSafeEqual(Buffer.from(sha(phone + ':' + code)), Buffer.from(e.hash));
+  if (!ok) {
+    e.attempts++;
+    throw new HttpError(400, 'Codigo incorrecto.');
+  }
+}
+
 app.post('/api/auth/register', h(async (req, res) => {
   const b = req.body || {};
   const name = str(b.name, 80);
@@ -200,6 +290,7 @@ app.post('/api/auth/register', h(async (req, res) => {
   if (await db.one('SELECT id FROM users WHERE phone = ?', [phone])) {
     throw new HttpError(409, 'Ese numero ya esta registrado. Inicia sesion.');
   }
+  if (PHONE_VERIFY) checkPhoneCode(phone, str(b.code, 10));
   // La primera persona en registrarse es el Super Admin.
   // Los demas quedan en espera hasta que un pastor (o el Super Admin) los apruebe.
   const count = (await db.one('SELECT COUNT(*) AS n FROM users')).n;
@@ -210,6 +301,7 @@ app.post('/api/auth/register', h(async (req, res) => {
     [name, phone, hash, avatar, birthdate, '', first ? 'superadmin' : 'miembro', '', first ? 'activo' : 'pendiente']
   );
   const user = await db.one('SELECT * FROM users WHERE id = ?', [r.insertId]);
+  phoneCodes.delete(phone);
   const token = await createSession(user.id);
   if (!first) broadcast({ type: 'pending', name }, (u) => can(u, 'miembros'));
   res.status(201).json({ token, user: publicUser(user) });
@@ -913,5 +1005,6 @@ async function connectDb() {
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(CHURCH_NAME + ' escuchando en el puerto ' + PORT);
+  console.log('Verificacion por WhatsApp: ' + (PHONE_VERIFY ? (WA.token ? 'activada' : 'modo prueba (codigo en el log)') : 'desactivada'));
   connectDb();
 });

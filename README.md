@@ -1,4 +1,4 @@
-# Mi Iglesia
+# Dios es Amor
 
 App privada para la congregacion (se instala en el celular como una app).
 
@@ -63,3 +63,17 @@ icons/           script para regenerar los iconos
 ```
 
 Para cambiar colores o el logo, edita `public/css/styles.css` y `icons/make_icons.py`.
+
+## Verificacion del telefono por WhatsApp
+
+Al registrarse, la app puede enviar un codigo de 6 numeros por WhatsApp para comprobar que el numero es real. Se activa al definir estas variables (WhatsApp Cloud API de Meta):
+
+| Variable | Valor |
+|---|---|
+| `WHATSAPP_TOKEN` | Token de acceso permanente (usuario del sistema en Meta Business) |
+| `WHATSAPP_PHONE_ID` | "Identificador del numero de telefono" en WhatsApp > Configuracion de la API |
+| `WHATSAPP_TEMPLATE` | Nombre de la plantilla de categoria **Autenticacion** (por defecto `codigo_verificacion`) |
+| `WHATSAPP_LANG` | Idioma de la plantilla (por defecto `es`) |
+| `WHATSAPP_COPY_BUTTON` | `0` si la plantilla no tiene boton "Copiar codigo" |
+
+Sin esas variables el registro funciona igual que antes (solo con la aprobacion del pastor). `PHONE_VERIFY_DEBUG=1` sirve para probar: el codigo se escribe en el log del servidor en vez de enviarse.
