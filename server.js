@@ -175,11 +175,11 @@ app.use('/api', (req, res, next) => {
 
 // Consejo segun el tipo de error de conexion.
 function dbHint() {
-  if (/ETIMEDOUT|EHOSTUNREACH/.test(dbError)) return 'Ese host/puerto no responde: usa el "Internal Host" de tu base MySQL y el puerto 3306, y revisa que la base este encendida.';
-  if (/ENOTFOUND|EAI_AGAIN/.test(dbError)) return 'Ese nombre de host no existe: copia exactamente el "Internal Host" de tu base MySQL.';
-  if (/ECONNREFUSED/.test(dbError)) return 'El host existe pero no hay MySQL en ese puerto: revisa el puerto (normalmente 3306) y que la base este encendida.';
-  if (/ER_ACCESS_DENIED/.test(dbError)) return 'Usuario o contrasena de la base incorrectos.';
-  if (/ER_BAD_DB_ERROR/.test(dbError)) return 'La base de datos indicada no existe: crea la base o corrige su nombre.';
+  if (/ETIMEDOUT|EHOSTUNREACH/.test(dbError)) return 'Ese host/puerto no responde: usa el "Internal Host" de tu base de datos y su puerto interno (PostgreSQL 5432, MySQL 3306), y revisa que la base este encendida.';
+  if (/ENOTFOUND|EAI_AGAIN/.test(dbError)) return 'Ese nombre de host no existe: copia exactamente el "Internal Host" de tu base de datos.';
+  if (/ECONNREFUSED/.test(dbError)) return 'El host existe pero no hay una base de datos en ese puerto: revisa el puerto (PostgreSQL 5432, MySQL 3306) y que la base este encendida.';
+  if (/ER_ACCESS_DENIED|28P01/.test(dbError)) return 'Usuario o contrasena de la base incorrectos.';
+  if (/ER_BAD_DB_ERROR|3D000/.test(dbError)) return 'La base de datos indicada no existe: crea la base o corrige su nombre.';
   return '';
 }
 
@@ -810,7 +810,7 @@ async function migrateUsers() {
 
 async function initDb() {
   await db.ensureDatabase();
-  const schema = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
+  const schema = fs.readFileSync(path.join(__dirname, db.schemaFile), 'utf8');
   for (const stmt of schema.split(/;\s*\n/).map((s) => s.trim()).filter(Boolean)) {
     await db.query(stmt);
   }

@@ -37,7 +37,20 @@ La base de datos `mi_iglesia` y sus tablas se crean solas.
 
 ## Publicar en internet
 
-Funciona con cualquier servidor con Node 20+ y MySQL o MariaDB (por ejemplo Dokploy, Railway o un VPS). Usa el `Dockerfile` y define `DATABASE_URL=mysql://usuario:clave@host:3306/mi_iglesia` y `CHURCH_NAME`. Usa HTTPS para que se pueda instalar como app.
+Funciona con Node 20+ y **PostgreSQL** o **MySQL/MariaDB** (Dokploy, Railway, un VPS...). Usa el `Dockerfile`, define `CHURCH_NAME` y la conexion de una de estas formas:
+
+```
+# PostgreSQL
+DATABASE_URL=postgresql://usuario:clave@host:5432/base
+# MySQL / MariaDB
+DATABASE_URL=mysql://usuario:clave@host:3306/base
+# O datos sueltos (con DB_PORT=5432 se usa PostgreSQL)
+DB_HOST=...  DB_PORT=5432  DB_DATABASE=...  DB_USERNAME=...  DB_PASSWORD=...
+```
+
+En PostgreSQL las tablas se crean en el schema `iglesia` (cambiable con `DB_SCHEMA`), asi no chocan con tablas antiguas de la misma base. Si la base exige SSL agrega `PGSSL=true`.
+
+Si algo falla, abre `/api/health`: muestra a que host se intenta conectar y un consejo. Usa HTTPS para que se pueda instalar como app.
 
 ## Estructura
 
