@@ -443,6 +443,49 @@ app.get('/api/members', requireUser, h(async (req, res) => {
   })));
 }));
 
+// Planilla de miembros para Excel (pastores con permiso "miembros").
+// CSV con ";" y BOM UTF-8: Excel en espanol lo abre con tildes y columnas correctas.
+app.get('/api/members/export', requireUser, requirePerm('miembros'), h(async (req, res) => {
+  const users = await db.query('SELECT id, name, phone, ministry, role, status, birthdate, family_id, created_at FROM users ORDER BY name');
+  const fams = await db.query('SELECT id, name FROM families');
+  const famName = Object.fromEntries(fams.map((f) => [f.id, f.name]));
+  const since = new Date(Date.now() - 90 * 86400000);
+  const att = await db.query(
+    "SELECT a.user_id, COUNT(*) AS n, MAX(e.starts_at) AS last_at FROM attendance a JOIN events e ON e.id = a.event_id " +
+    "WHERE e.kind = 'culto' GROUP BY a.user_id"
+  );
+  const recent = await db.query(
+    "SELECT a.user_id, COUNT(*) AS n FROM attendance a JOIN events e ON e.id = a.event_id WHERE e.kind = 'culto' AND e.starts_at >= ? GROUP BY a.user_id",
+    [since]
+  );
+  const lastAt = Object.fromEntries(att.map((r) => [r.user_id, r.last_at]));
+  const n90 = Object.fromEntries(recent.map((r) => [r.user_id, Number(r.n)]));
+  const ROLE_NAMES = { miembro: 'Miembro', lider: 'Lider', pastor: 'Pastor', superadmin: 'Super Admin' };
+  const day = (d) => d ? new Date(d).toLocaleDateString('en-CA', { timeZone: TZ }) : '';
+  // Evita que Excel interprete un valor como formula.
+  const cell = (v) => {
+    let s = String(v == null ? '' : v);
+    if (/^[=+\-@\t\r]/.test(s) && !/^\+\d+ \d+$/.test(s)) s = "'" + s;
+    return /[;"\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  // "+56 912345678": con el espacio Excel lo deja como texto (sin el, lo muestra como 5,69E+10).
+  const CODES = ['591', '593', '595', '598', '502', '503', '504', '505', '506', '507', '56', '54', '55', '57', '34', '52', '51', '58', '1'];
+  const phoneText = (p) => {
+    const d = String(p || '').replace(/^\+/, '');
+    const c = CODES.find((x) => d.startsWith(x));
+    return c ? '+' + c + ' ' + d.slice(c.length) : String(p || '');
+  };
+  const rows = [['Nombre', 'Telefono', 'Ministerio', 'Familia', 'Rol', 'Estado', 'Fecha de nacimiento', 'Asistencias (90 dias)', 'Ultimo culto', 'Registrado']];
+  for (const u of users) {
+    rows.push([u.name, phoneText(u.phone), u.ministry, famName[u.family_id] || '', ROLE_NAMES[u.role] || u.role, u.status,
+      u.birthdate, n90[u.id] || 0, day(lastAt[u.id]), day(u.created_at)]);
+  }
+  const csv = '\uFEFF' + rows.map((r) => r.map(cell).join(';')).join('\r\n') + '\r\n';
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="miembros-' + todayStr() + '.csv"');
+  res.send(csv);
+}));
+
 // Solo el Super Admin: rol y permisos de cada persona.
 app.put('/api/members/:id/access', requireUser, requireSuper, h(async (req, res) => {
   const t = await targetMember(req);

@@ -538,8 +538,30 @@ App.members = (function () {
     );
   }
 
+  /* ---- exportar a Excel ---- */
+  async function exportExcel(e) {
+    const btn = e.currentTarget;
+    setBusy(btn, true, 'Preparando...');
+    try {
+      const res = await fetch('/api/members/export', { headers: { Authorization: 'Bearer ' + App.api.token() } });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'No se pudo exportar.');
+      const blob = await res.blob();
+      const name = (/filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '') || [])[1] || 'miembros.csv';
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      toast('Planilla descargada: abrela con Excel');
+    } catch (err) { toast(err.message, 'error'); }
+    setBusy(btn, false);
+  }
+
   function init() {
     $('#members').addEventListener('click', onClick);
+    $('#export-btn').addEventListener('click', exportExcel);
     $('#pending-members').addEventListener('click', onClick);
     $('#member-search').addEventListener('input', (e) => { search = e.target.value; render(); });
     $('#member-ministry').addEventListener('change', (e) => { ministry = e.target.value; render(); });
