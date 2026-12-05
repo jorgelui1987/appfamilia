@@ -27,7 +27,6 @@ App.auth = (function () {
       Object.assign(body, {
         name: f.elements.namedItem('name').value,
         birthdate: f.birthdate.value,
-        ministry: f.ministry.value,
         avatar: avatarUrl
       });
     }
@@ -78,7 +77,6 @@ App.auth = (function () {
   function init() {
     const f = $('#auth-form');
     f.prefix.innerHTML = App.ui.countryOptions(localStorage.getItem('iglesia_prefix') || '+56');
-    f.ministry.innerHTML = App.ui.ministryOptions('', 'Elegir...');
     $$('.auth-tab').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.authMode)));
     f.addEventListener('submit', submit);
     $('#auth-avatar-btn').addEventListener('click', () => $('#auth-avatar-file').click());

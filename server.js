@@ -189,7 +189,6 @@ app.post('/api/auth/register', h(async (req, res) => {
   const phone = normPhone(b.prefix, b.phone);
   const password = String(b.password || '');
   const birthdate = str(b.birthdate, 10);
-  const ministry = str(b.ministry, 60);
   const avatar = str(b.avatar, 255);
 
   if (name.length < 2) throw new HttpError(400, 'Escribe tu nombre completo.');
@@ -208,7 +207,7 @@ app.post('/api/auth/register', h(async (req, res) => {
   const hash = await bcrypt.hash(password, 10);
   const r = await db.query(
     'INSERT INTO users (name, phone, pass_hash, avatar, birthdate, ministry, role, perms, status) VALUES (?,?,?,?,?,?,?,?,?)',
-    [name, phone, hash, avatar, birthdate, ministry, first ? 'superadmin' : 'miembro', '', first ? 'activo' : 'pendiente']
+    [name, phone, hash, avatar, birthdate, '', first ? 'superadmin' : 'miembro', '', first ? 'activo' : 'pendiente']
   );
   const user = await db.one('SELECT * FROM users WHERE id = ?', [r.insertId]);
   const token = await createSession(user.id);
@@ -243,7 +242,8 @@ app.get('/api/me', requireUser, (req, res) => res.json({ user: publicUser(req.us
 app.put('/api/me', requireUser, h(async (req, res) => {
   const b = req.body || {};
   const name = b.name !== undefined ? str(b.name, 80) : req.user.name;
-  const ministry = b.ministry !== undefined ? str(b.ministry, 60) : req.user.ministry;
+  // El ministerio lo asignan los pastores; uno mismo solo si gestiona miembros.
+  const ministry = b.ministry !== undefined && can(req.user, 'miembros') ? str(b.ministry, 60) : req.user.ministry;
   const birthdate = b.birthdate !== undefined ? str(b.birthdate, 10) : req.user.birthdate;
   const avatar = b.avatar !== undefined ? str(b.avatar, 255) : req.user.avatar;
   if (name.length < 2) throw new HttpError(400, 'Escribe tu nombre completo.');
@@ -353,6 +353,15 @@ app.put('/api/members/:id/status', requireUser, requirePerm('miembros'), h(async
     broadcast({ type: 'me' }, (u) => u.id === t.id);
   }
   broadcast({ type: 'members' }, (u) => can(u, 'miembros') || status === 'activo');
+  res.json({ ok: true });
+}));
+
+// Asignar ministerio (pastores con permiso "miembros").
+app.put('/api/members/:id/ministry', requireUser, requirePerm('miembros'), h(async (req, res) => {
+  const t = await targetMember(req);
+  await db.query('UPDATE users SET ministry=? WHERE id=?', [str((req.body || {}).ministry, 60), t.id]);
+  broadcast({ type: 'members' });
+  broadcast({ type: 'me' }, (u) => u.id === t.id);
   res.json({ ok: true });
 }));
 

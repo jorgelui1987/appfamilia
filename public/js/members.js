@@ -129,7 +129,9 @@ App.members = (function () {
           '<label class="block"><span class="field-label">Nombre y apellido</span><input name="name" maxlength="80" class="field" value="' + esc(me.name) + '" /></label>' +
           '<div class="grid grid-cols-2 gap-3">' +
             '<label class="block"><span class="field-label">Cumpleanos</span><input name="birthdate" type="date" class="field" value="' + esc(me.birthdate) + '" /></label>' +
-            '<label class="block"><span class="field-label">Ministerio</span><select name="ministry" class="field">' + App.ui.ministryOptions(me.ministry) + '</select></label>' +
+            (App.can('miembros')
+              ? '<label class="block"><span class="field-label">Ministerio</span><select name="ministry" class="field">' + App.ui.ministryOptions(me.ministry) + '</select></label>'
+              : '<div><span class="field-label">Ministerio</span><p class="field bg-slate-50 text-slate-600">' + esc(me.ministry || 'Sin asignar') + '</p><p class="text-[11px] text-slate-400 mt-1">Lo asigna tu pastor.</p></div>') +
           '</div>' +
           '<button type="submit" class="btn-primary w-full">Guardar cambios</button>' +
         '</form>' +
@@ -167,7 +169,7 @@ App.members = (function () {
           try {
             const r = await App.api.put('/api/me', {
               name: pf.elements.namedItem('name').value, birthdate: pf.elements.birthdate.value,
-              ministry: pf.elements.ministry.value, avatar: newAvatar
+              ministry: pf.elements.ministry ? pf.elements.ministry.value : undefined, avatar: newAvatar
             });
             App.main.setMe(r.user);
             App.ui.closeModal();
@@ -218,6 +220,9 @@ App.members = (function () {
         '<div class="flex items-center gap-3">' + avatar(m, 52) + '<div><p class="font-bold">' + esc(m.name) + '</p>' +
           '<p class="text-sm text-slate-500">' + App.ROLE_LABELS[m.role] + ' · ' + esc(m.phone) + '</p></div></div>' +
         (superView ? accessSection(m) : '') +
+        '<form id="ministry-form" class="bg-slate-50 rounded-2xl p-4 space-y-2"><label class="block"><span class="field-label">Ministerio</span>' +
+          '<select name="ministry" class="field">' + App.ui.ministryOptions(m.ministry, 'Sin asignar') + '</select></label>' +
+          '<button type="submit" class="btn-primary w-full">Guardar ministerio</button></form>' +
         '<div class="bg-slate-50 rounded-2xl p-4 space-y-2">' +
           '<p class="font-bold text-sm">' + (suspended ? 'Esta cuenta esta suspendida' : 'Suspender cuenta') + '</p>' +
           '<p class="text-xs text-slate-500">' + (suspended ? 'No puede entrar a la app hasta que la reactives.' : 'No podra entrar a la app, pero no se borra nada.') + '</p>' +
@@ -247,6 +252,16 @@ App.members = (function () {
             } catch (err) { toast(err.message, 'error'); }
           });
         }
+        const mf = $('#ministry-form', box);
+        mf.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          try {
+            await App.api.put('/api/members/' + m.id + '/ministry', { ministry: mf.elements.ministry.value });
+            toast('Ministerio de ' + m.name + ' actualizado');
+            App.ui.closeModal();
+            load();
+          } catch (err) { toast(err.message, 'error'); }
+        });
         $('#toggle-status', box).addEventListener('click', async () => {
           if (!suspended && !await App.ui.confirmDialog('Suspender a ' + m.name + '? No podra entrar hasta que lo reactives.', 'Suspender')) return;
           if (await setStatus(m, suspended ? 'activo' : 'suspendido', suspended ? m.name + ' fue reactivado' : m.name + ' fue suspendido')) App.ui.closeModal();

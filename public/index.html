@@ -71,16 +71,10 @@
           <span class="field-label">Contrasena</span>
           <input name="password" type="password" minlength="6" autocomplete="current-password" placeholder="Minimo 6 caracteres" class="field" />
         </label>
-        <div data-register-only class="hidden grid grid-cols-2 gap-2">
-          <label class="block">
-            <span class="field-label">Cumpleanos</span>
-            <input name="birthdate" type="date" class="field" />
-          </label>
-          <label class="block">
-            <span class="field-label">Ministerio</span>
-            <select name="ministry" class="field ministry-select"></select>
-          </label>
-        </div>
+        <label data-register-only class="hidden block">
+          <span class="field-label">Fecha de cumpleanos <span class="font-normal text-slate-400">(opcional)</span></span>
+          <input name="birthdate" type="date" class="field" />
+        </label>
         <p id="auth-error" class="text-sm text-rose-600 min-h-[1.25rem]" aria-live="polite"></p>
         <button type="submit" id="auth-submit" class="btn-primary w-full py-3">Entrar</button>
         <p class="text-center text-xs text-slate-500">Olvidaste tu contrasena? Pide al pastor o al administrador que te asigne una clave temporal.</p>
