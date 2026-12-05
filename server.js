@@ -335,7 +335,7 @@ app.put('/api/me', requireUser, h(async (req, res) => {
   const b = req.body || {};
   const name = b.name !== undefined ? str(b.name, 80) : req.user.name;
   // El ministerio lo asignan los pastores; uno mismo solo si gestiona miembros.
-  const ministry = b.ministry !== undefined && can(req.user, 'miembros') ? str(b.ministry, 60) : req.user.ministry;
+  const ministry = b.ministry !== undefined && can(req.user, 'miembros') ? await validMinistry(b.ministry) : req.user.ministry;
   const birthdate = b.birthdate !== undefined ? str(b.birthdate, 10) : req.user.birthdate;
   const avatar = b.avatar !== undefined ? str(b.avatar, 255) : req.user.avatar;
   if (name.length < 2) throw new HttpError(400, 'Escribe tu nombre completo.');
@@ -453,7 +453,7 @@ app.put('/api/members/:id/status', requireUser, requirePerm('miembros'), h(async
 // Asignar ministerio (pastores con permiso "miembros").
 app.put('/api/members/:id/ministry', requireUser, requirePerm('miembros'), h(async (req, res) => {
   const t = await targetMember(req);
-  await db.query('UPDATE users SET ministry=? WHERE id=?', [str((req.body || {}).ministry, 60), t.id]);
+  await db.query('UPDATE users SET ministry=? WHERE id=?', [await validMinistry((req.body || {}).ministry), t.id]);
   await refreshStreams(t.id);
   broadcast({ type: 'members' });
   broadcast({ type: 'me' }, (u) => u.id === t.id);
@@ -561,6 +561,55 @@ app.delete('/api/comments/:id', requireUser, h(async (req, res) => {
   if (c.user_id !== req.user.id && !can(req.user, 'moderar')) throw new HttpError(403, 'No puedes borrar este comentario.');
   await db.query('DELETE FROM comments WHERE id=?', [Number(req.params.id)]);
   broadcast({ type: 'posts' });
+  res.json({ ok: true });
+}));
+
+/* ----------------------------------------------------------- ministerios */
+
+// Los ministerios los crea cada iglesia (pastores o quien tenga el permiso "miembros").
+async function ministryList() {
+  return (await db.query('SELECT name FROM ministries ORDER BY name')).map((r) => r.name);
+}
+async function validMinistry(value) {
+  const name = str(value, 60);
+  if (!name) return '';
+  if (!(await ministryList()).includes(name)) throw new HttpError(400, 'Ese ministerio no existe.');
+  return name;
+}
+
+app.get('/api/ministries', requireUser, h(async (req, res) => res.json(await ministryList())));
+
+app.post('/api/ministries', requireUser, requirePerm('miembros'), h(async (req, res) => {
+  const b = req.body || {};
+  const name = str(b.name, 40).replace(/\s+/g, ' ');
+  if (name.length < 2) throw new HttpError(400, 'Escribe el nombre del ministerio.');
+  const list = await ministryList();
+  if (list.some((m) => m.toLowerCase() === name.toLowerCase())) throw new HttpError(409, 'Ese ministerio ya existe.');
+  if (list.length >= 40) throw new HttpError(400, 'Llegaste al maximo de 40 ministerios.');
+  await db.query('INSERT INTO ministries (name) VALUES (?)', [name]);
+  let group = null;
+  if (b.group) {
+    group = 'g-' + crypto.randomBytes(5).toString('hex');
+    await db.query("INSERT INTO channels (id, name, description, icon, kind, ministry) VALUES (?,?,?,?, 'group', ?)",
+      [group, name, 'Grupo del ministerio ' + name, 'fa-users', name]);
+    broadcast({ type: 'channels' });
+  }
+  broadcast({ type: 'ministries' });
+  res.status(201).json({ ok: true, group });
+}));
+
+// Borra el ministerio: sus miembros quedan "sin asignar" y su grupo de chat
+// (si tiene) se conserva pero solo lo ven los pastores, para no exponer mensajes.
+app.delete('/api/ministries/:name', requireUser, requirePerm('miembros'), h(async (req, res) => {
+  const name = String(req.params.name);
+  const r = await db.query('DELETE FROM ministries WHERE name=?', [name]);
+  if (!r.affectedRows) throw new HttpError(404, 'Ministerio no encontrado.');
+  const affected = await db.query('SELECT id FROM users WHERE ministry=?', [name]);
+  await db.query("UPDATE users SET ministry='' WHERE ministry=?", [name]);
+  for (const u of affected) await refreshStreams(u.id);
+  broadcast({ type: 'ministries' });
+  broadcast({ type: 'members' });
+  broadcast({ type: 'channels' });
   res.json({ ok: true });
 }));
 
@@ -831,7 +880,7 @@ app.post('/api/channels', requireUser, requirePerm('grupos'), h(async (req, res)
   const id = 'g-' + crypto.randomBytes(5).toString('hex');
   const icon = /^fa-[a-z0-9-]+$/.test(b.icon || '') ? b.icon : 'fa-users';
   await db.query("INSERT INTO channels (id, name, description, icon, kind, ministry) VALUES (?,?,?,?, 'group', ?)",
-    [id, name, str(b.description, 160), icon, str(b.ministry, 60)]);
+    [id, name, str(b.description, 160), icon, await validMinistry(b.ministry)]);
   broadcast({ type: 'channels' });
   res.status(201).json({ id });
 }));
@@ -1024,13 +1073,7 @@ async function initDb() {
   const ch = await db.one('SELECT COUNT(*) AS n FROM channels');
   if (Number(ch.n) === 0) {
     await db.query(
-      `INSERT INTO channels (id, name, description, icon, kind) VALUES
-        ('general', 'General', 'Toda la congregacion', 'fa-church', 'group'),
-        ('jovenes', 'Jovenes', 'Ministerio de jovenes', 'fa-fire', 'group'),
-        ('alabanza', 'Alabanza', 'Musicos y coro', 'fa-music', 'group'),
-        ('damas', 'Damas', 'Ministerio de damas', 'fa-heart', 'group'),
-        ('varones', 'Varones', 'Ministerio de varones', 'fa-hands-holding', 'group'),
-        ('intercesion', 'Intercesion', 'Equipo de oracion', 'fa-hands-praying', 'group')`
+      "INSERT INTO channels (id, name, description, icon, kind) VALUES ('general', 'General', 'Toda la congregacion', 'fa-church', 'group')"
     );
   }
   // Una sola vez: los grupos de ministerio quedan solo para los de ese ministerio.
@@ -1038,6 +1081,19 @@ async function initDb() {
     const map = { jovenes: 'Jovenes', alabanza: 'Alabanza', damas: 'Damas', varones: 'Varones', intercesion: 'Intercesion' };
     for (const id of Object.keys(map)) await db.query("UPDATE channels SET ministry=? WHERE id=? AND ministry=''", [map[id], id]);
     await db.query("INSERT INTO app_meta (k, v) VALUES ('chan_ministry', 'ok')");
+  }
+  // Una sola vez: se quitan los grupos de ejemplo que nadie uso (sin mensajes)
+  // y los ministerios que ya estaban asignados pasan a la lista de la iglesia.
+  if (!await db.one("SELECT k FROM app_meta WHERE k='ministries_v1'")) {
+    for (const id of ['jovenes', 'alabanza', 'damas', 'varones', 'intercesion']) {
+      const used = await db.one('SELECT id FROM messages WHERE channel_id=? LIMIT 1', [id]);
+      if (!used) await db.query('DELETE FROM channels WHERE id=?', [id]);
+    }
+    const names = await db.query(
+      "SELECT DISTINCT ministry AS m FROM users WHERE ministry <> '' UNION SELECT DISTINCT ministry AS m FROM channels WHERE ministry <> ''"
+    );
+    for (const r of names) await db.query('INSERT IGNORE INTO ministries (name) VALUES (?)', [String(r.m).slice(0, 60)]);
+    await db.query("INSERT INTO app_meta (k, v) VALUES ('ministries_v1', 'ok')");
   }
   const ev = await db.one('SELECT COUNT(*) AS n FROM events');
   if (Number(ev.n) === 0) {

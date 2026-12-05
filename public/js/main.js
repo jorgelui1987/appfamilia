@@ -96,7 +96,7 @@ App.main = (function () {
     App.prayers.load();
     App.sermons.load();
     App.home.load();
-    await Promise.all([App.members.load(), App.agenda.load(), App.chat.loadChannels()]);
+    await Promise.all([App.members.loadMinistries(), App.members.load(), App.agenda.load(), App.chat.loadChannels()]);
     connect();
   }
 
@@ -119,6 +119,7 @@ App.main = (function () {
         case 'events': if (!mine) App.agenda.load(); break;
         case 'sermons': if (!mine) App.sermons.load(); break;
         case 'members': App.members.load(); break;
+        case 'ministries': App.members.loadMinistries(); break;
         case 'me': refreshMe(); break;
         case 'pending':
           App.members.load();

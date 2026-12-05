@@ -9,7 +9,8 @@ App.state = {
   churchName: 'Dios es Amor'
 };
 
-App.MINISTRIES = ['', 'Pastoral', 'Alabanza', 'Jovenes', 'Ninos', 'Damas', 'Varones', 'Intercesion', 'Diaconado', 'Evangelismo', 'Multimedia', 'Ujieres'];
+// Los ministerios los crea cada iglesia; se cargan desde /api/ministries ('' = sin asignar).
+App.MINISTRIES = [''];
 App.ROLE_LABELS = { miembro: 'Miembro', lider: 'Lider', pastor: 'Pastor', superadmin: 'Super Admin' };
 App.PERMS = [
   ['anuncios', 'fa-bullhorn', 'Publicar anuncios'],

@@ -129,7 +129,7 @@ App.members = (function () {
           '<label class="block"><span class="field-label">Nombre y apellido</span><input name="name" maxlength="80" class="field" value="' + esc(me.name) + '" /></label>' +
           '<div class="grid grid-cols-2 gap-3">' +
             '<label class="block"><span class="field-label">Cumpleanos</span><input name="birthdate" type="date" class="field" value="' + esc(me.birthdate) + '" /></label>' +
-            (App.can('miembros')
+            (App.can('miembros') && App.MINISTRIES.length > 1
               ? '<label class="block"><span class="field-label">Ministerio</span><select name="ministry" class="field">' + App.ui.ministryOptions(me.ministry) + '</select></label>'
               : '<div><span class="field-label">Ministerio</span><p class="field bg-slate-50 text-slate-600">' + esc(me.ministry || 'Sin asignar') + '</p><p class="text-[11px] text-slate-400 mt-1">Lo asigna tu pastor.</p></div>') +
           '</div>' +
@@ -220,9 +220,11 @@ App.members = (function () {
         '<div class="flex items-center gap-3">' + avatar(m, 52) + '<div><p class="font-bold">' + esc(m.name) + '</p>' +
           '<p class="text-sm text-slate-500">' + App.ROLE_LABELS[m.role] + ' · ' + esc(m.phone) + '</p></div></div>' +
         (superView ? accessSection(m) : '') +
-        '<form id="ministry-form" class="bg-slate-50 rounded-2xl p-4 space-y-2"><label class="block"><span class="field-label">Ministerio</span>' +
-          '<select name="ministry" class="field">' + App.ui.ministryOptions(m.ministry, 'Sin asignar') + '</select></label>' +
-          '<button type="submit" class="btn-primary w-full">Guardar ministerio</button></form>' +
+        (App.MINISTRIES.length > 1
+          ? '<form id="ministry-form" class="bg-slate-50 rounded-2xl p-4 space-y-2"><label class="block"><span class="field-label">Ministerio</span>' +
+            '<select name="ministry" class="field">' + App.ui.ministryOptions(m.ministry, 'Sin asignar') + '</select></label>' +
+            '<button type="submit" class="btn-primary w-full">Guardar ministerio</button></form>'
+          : '<div class="bg-slate-50 rounded-2xl p-4 text-sm text-slate-500"><i class="fa-solid fa-circle-info mr-1"></i>Para asignarle un ministerio, primero crealos con el boton <b>Ministerios</b> en la seccion Miembros.</div>') +
         '<div class="bg-slate-50 rounded-2xl p-4 space-y-2">' +
           '<p class="font-bold text-sm">' + (suspended ? 'Esta cuenta esta suspendida' : 'Suspender cuenta') + '</p>' +
           '<p class="text-xs text-slate-500">' + (suspended ? 'No puede entrar a la app hasta que la reactives.' : 'No podra entrar a la app, pero no se borra nada.') + '</p>' +
@@ -253,7 +255,7 @@ App.members = (function () {
           });
         }
         const mf = $('#ministry-form', box);
-        mf.addEventListener('submit', async (e) => {
+        if (mf) mf.addEventListener('submit', async (e) => {
           e.preventDefault();
           try {
             await App.api.put('/api/members/' + m.id + '/ministry', { ministry: mf.elements.ministry.value });
@@ -335,14 +337,87 @@ App.members = (function () {
     );
   }
 
+  /* ---- ministerios de la iglesia ---- */
+  function fillMinistryFilter() {
+    if (!App.MINISTRIES.includes(ministry)) ministry = '';
+    const sel = $('#member-ministry');
+    sel.innerHTML = App.ui.ministryOptions(ministry, 'Todos los ministerios');
+    sel.classList.toggle('hidden', App.MINISTRIES.length < 2);
+  }
+
+  async function loadMinistries() {
+    try {
+      App.MINISTRIES = [''].concat(await App.api.get('/api/ministries'));
+    } catch (e) { return; }
+    fillMinistryFilter();
+    render();
+    const box = document.getElementById('ministries-list');
+    if (box) box.innerHTML = ministriesListHtml();
+  }
+
+  function ministriesListHtml() {
+    const names = App.MINISTRIES.filter(Boolean);
+    if (!names.length) return '<p class="text-sm text-slate-500 text-center py-4">Todavia no hay ministerios. Crea el primero abajo.</p>';
+    return names.map((n) => {
+      const count = App.state.members.filter((m) => m.ministry === n && m.status === 'activo').length;
+      return '<div class="flex items-center gap-3 py-2.5"><span class="w-9 h-9 rounded-xl bg-blue-50 text-blue-800 flex items-center justify-center shrink-0"><i class="fa-solid fa-users"></i></span>' +
+        '<div class="min-w-0 flex-1"><p class="font-semibold truncate">' + esc(n) + '</p><p class="text-xs text-slate-500">' + count + (count === 1 ? ' miembro' : ' miembros') + '</p></div>' +
+        '<button type="button" data-del-ministry="' + esc(n) + '" class="w-9 h-9 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50" aria-label="Borrar ministerio ' + esc(n) + '"><i class="fa-solid fa-trash text-sm"></i></button></div>';
+    }).join('');
+  }
+
+  function openMinistries() {
+    App.ui.openModal(
+      App.ui.modalHeader('Ministerios de la iglesia', 'fa-sitemap') +
+      '<div class="p-5 space-y-4">' +
+        '<p class="text-sm text-slate-500">Crea los ministerios que tiene tu iglesia. Despues asigna a cada hermano el suyo desde su tarjeta en Miembros.</p>' +
+        '<div id="ministries-list" class="divide-y divide-slate-100">' + ministriesListHtml() + '</div>' +
+        '<form id="ministry-new" class="bg-slate-50 rounded-2xl p-4 space-y-3">' +
+          '<p class="font-bold text-sm">Nuevo ministerio</p>' +
+          '<input name="name" maxlength="40" placeholder="Ej: Escuela dominical" class="field" aria-label="Nombre del ministerio" />' +
+          '<label class="flex items-start gap-2 text-sm cursor-pointer"><input type="checkbox" name="group" class="mt-1 w-4 h-4" checked />' +
+            '<span>Crear tambien su <b>grupo de chat</b> (solo lo veran los de este ministerio y los pastores)</span></label>' +
+          '<button type="submit" class="btn-primary w-full"><i class="fa-solid fa-plus"></i>Agregar ministerio</button></form>' +
+      '</div>',
+      (box) => {
+        const f = $('#ministry-new', box);
+        f.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const btn = f.querySelector('[type=submit]');
+          setBusy(btn, true, 'Creando...');
+          try {
+            const r = await App.api.post('/api/ministries', { name: f.elements.namedItem('name').value, group: f.elements.group.checked });
+            f.elements.namedItem('name').value = '';
+            await loadMinistries();
+            if (r.group) App.chat.loadChannels();
+            toast(r.group ? 'Ministerio y grupo de chat creados' : 'Ministerio creado');
+          } catch (err) { toast(err.message, 'error'); }
+          setBusy(btn, false);
+        });
+        $('#ministries-list', box).addEventListener('click', async (e) => {
+          const b = e.target.closest('[data-del-ministry]');
+          if (!b) return;
+          const name = b.dataset.delMinistry;
+          if (!await App.ui.confirmDialog('Borrar el ministerio "' + name + '"? Sus miembros quedaran sin ministerio. Si tiene grupo de chat, solo lo veran los pastores.', 'Borrar')) return;
+          try {
+            await App.api.del('/api/ministries/' + encodeURIComponent(name));
+            await loadMinistries();
+            toast('Ministerio borrado');
+          } catch (err) { toast(err.message, 'error'); }
+        });
+      }
+    );
+  }
+
   function init() {
     $('#members').addEventListener('click', onClick);
     $('#pending-members').addEventListener('click', onClick);
     $('#member-search').addEventListener('input', (e) => { search = e.target.value; render(); });
-    $('#member-ministry').innerHTML = App.ui.ministryOptions('', 'Todos los ministerios');
     $('#member-ministry').addEventListener('change', (e) => { ministry = e.target.value; render(); });
+    $('#ministries-btn').addEventListener('click', openMinistries);
+    fillMinistryFilter();
     $('#invite-btn').addEventListener('click', openInvite);
   }
 
-  return { init, load, render, openProfile };
+  return { init, load, render, openProfile, loadMinistries };
 })();
