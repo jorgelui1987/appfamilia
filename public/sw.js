@@ -1,6 +1,6 @@
 'use strict';
 /* Service worker: permite instalar la app y abrirla aunque falle la red. */
-const CACHE = 'mi-iglesia-v10';
+const CACHE = 'mi-iglesia-v11';
 const CORE = [
   '/', '/index.html', '/manifest.webmanifest', '/css/styles.css',
   '/js/ui.js', '/js/api.js', '/js/verses.js', '/js/auth.js', '/js/home.js', '/js/chat.js',
@@ -17,6 +17,43 @@ self.addEventListener('activate', (e) => {
     caches.keys()
       .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
+  );
+});
+
+// Notificaciones push: llegan aunque la app este cerrada.
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (err) { d = { title: 'Dios es Amor', body: e.data ? e.data.text() : '' }; }
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      // Si la app esta abierta y a la vista, ya muestra el aviso por su cuenta.
+      // (En iPhone siempre hay que mostrarla: Safari corta las notificaciones si no se muestran.)
+      const ios = /iphone|ipad|ipod/i.test(self.navigator.userAgent);
+      if (!ios && list.some((c) => c.visibilityState === 'visible' && c.focused)) return;
+      return self.registration.showNotification(d.title || 'Dios es Amor', {
+        body: d.body || '',
+        icon: '/icons/icon-192.png',
+        badge: '/icons/icon-192.png',
+        tag: d.tag || undefined,
+        renotify: !!d.tag,
+        data: { url: d.url || '/' }
+      });
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || '/';
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      const win = list.find((c) => new URL(c.url).origin === location.origin);
+      if (win) {
+        win.postMessage({ type: 'open', url });
+        return win.focus();
+      }
+      return self.clients.openWindow(url);
+    })
   );
 });
 

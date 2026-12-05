@@ -98,6 +98,8 @@ App.main = (function () {
     App.home.load();
     await Promise.all([App.members.loadMinistries(), App.members.load(), App.agenda.load(), App.chat.loadChannels()]);
     connect();
+    renderPushBanner();
+    syncPush().catch(() => {});
   }
 
   /* ---- tiempo real ---- */
@@ -153,10 +155,57 @@ App.main = (function () {
     if (!document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
     try { new Notification(title, { body, icon: '/icons/icon-192.png', tag: 'chat' }); } catch (e) { /* algunos moviles no lo permiten */ }
   }
+  /* ---- notificaciones push: llegan al celular aunque la app este cerrada ---- */
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+
+  function b64ToBytes(s) {
+    const pad = '='.repeat((4 - (s.length % 4)) % 4);
+    const raw = atob((s + pad).replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+  }
+
+  // Registra este celular en el servidor (si ya dio permiso).
+  async function syncPush() {
+    if (!pushSupported() || Notification.permission !== 'granted') return false;
+    const reg = await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const { key } = await App.api.get('/api/push/key');
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+    }
+    await App.api.post('/api/push/subscribe', { subscription: sub.toJSON() });
+    return true;
+  }
+
   async function askNotifications() {
-    if (!('Notification' in window)) return toast('Tu navegador no permite notificaciones', 'error');
+    if (!pushSupported()) {
+      if (isIos && !isStandalone) {
+        return App.ui.openModal(App.ui.modalHeader('Activar notificaciones', 'fa-bell') +
+          '<div class="p-5 space-y-3 text-sm"><p>En iPhone primero hay que <b>instalar la app</b>:</p>' +
+          '<ol class="list-decimal pl-5 space-y-1"><li>Abre esta pagina en <b>Safari</b>.</li><li>Toca el boton <b>Compartir</b> <i class="fa-solid fa-arrow-up-from-bracket"></i>.</li>' +
+          '<li>Elige <b>"Agregar a inicio"</b>.</li><li>Abre la app desde el icono nuevo y toca otra vez <b>Notificaciones</b>.</li></ol></div>');
+      }
+      return toast('Este navegador no permite notificaciones', 'error');
+    }
     const p = await Notification.requestPermission();
-    toast(p === 'granted' ? 'Notificaciones activadas' : 'Notificaciones bloqueadas en el navegador', p === 'granted' ? '' : 'error');
+    if (p !== 'granted') return toast('Las notificaciones quedaron bloqueadas. Activalas en los ajustes del navegador.', 'error');
+    try {
+      await syncPush();
+      toast('🔔 Notificaciones activadas');
+    } catch (e) { toast('No se pudieron activar: ' + e.message, 'error'); }
+    renderPushBanner();
+  }
+
+  // Aviso en Inicio para quien aun no activa las notificaciones.
+  function renderPushBanner() {
+    const el = $('#push-banner');
+    if (!el) return;
+    const show = localStorage.getItem('iglesia_push_banner') !== 'no' &&
+      ((pushSupported() && Notification.permission === 'default') || (isIos && !isStandalone));
+    el.classList.toggle('hidden', !show);
   }
 
   async function logout() {
@@ -201,6 +250,12 @@ App.main = (function () {
       if (g) go(g.dataset.goto);
     });
     $('#me-btn').addEventListener('click', App.members.openProfile);
+    $('#push-enable').addEventListener('click', askNotifications);
+    // Al tocar una notificacion con la app abierta, ir a la seccion correspondiente.
+    if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => {
+      if (e.data && e.data.type === 'open' && App.state.me) go(String(e.data.url).split('#')[1] || 'inicio');
+    });
+    $('#push-dismiss').addEventListener('click', () => { localStorage.setItem('iglesia_push_banner', 'no'); renderPushBanner(); });
     $('#pending-logout').addEventListener('click', logout);
     window.addEventListener('hashchange', () => { if (App.state.me) go(location.hash.slice(1)); });
 

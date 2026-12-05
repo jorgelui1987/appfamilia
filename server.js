@@ -7,6 +7,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const db = require('./db');
+const webpush = require('web-push');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -303,7 +304,10 @@ app.post('/api/auth/register', h(async (req, res) => {
   const user = await db.one('SELECT * FROM users WHERE id = ?', [r.insertId]);
   phoneCodes.delete(phone);
   const token = await createSession(user.id);
-  if (!first) broadcast({ type: 'pending', name }, (u) => can(u, 'miembros'));
+  if (!first) {
+    broadcast({ type: 'pending', name }, (u) => can(u, 'miembros'));
+    pushTo((u) => can(u, 'miembros'), { title: 'Nueva solicitud', body: name + ' pidio unirse a la comunidad', url: '/#miembros', tag: 'pending' });
+  }
   res.status(201).json({ token, user: publicUser(user) });
 }));
 
@@ -525,6 +529,8 @@ app.post('/api/posts', requireUser, h(async (req, res) => {
   const r = await db.query('INSERT INTO posts (user_id, kind, text, image) VALUES (?,?,?,?)',
     [req.user.id, kind, text, image]);
   broadcast({ type: 'posts', by: req.user.id });
+  if (kind === 'anuncio') pushTo(null, { title: '📢 Anuncio · ' + req.user.name, body: short(text, 140) || 'Nuevo anuncio', url: '/#inicio', tag: 'post' }, req.user.id);
+  if (kind === 'foto') pushTo(null, { title: '📷 ' + req.user.name + ' compartio una foto', body: short(text, 140), url: '/#inicio', tag: 'post' }, req.user.id);
   res.status(201).json({ id: r.insertId });
 }));
 
@@ -657,8 +663,13 @@ app.post('/api/prayers', requireUser, h(async (req, res) => {
     status = 'pendiente';
   }
   await db.query('INSERT INTO prayers (user_id, text, anonymous, status) VALUES (?,?,?,?)', [req.user.id, text, b.anonymous ? 1 : 0, status]);
-  if (status === 'aprobada') broadcast({ type: 'prayers', by: req.user.id });
-  else broadcast({ type: 'prayers', by: req.user.id, review: status === 'pendiente' }, isPrayerAdmin);
+  if (status === 'aprobada') {
+    broadcast({ type: 'prayers', by: req.user.id });
+    pushTo(null, { title: '🙏 Peticion de oracion', body: short(text, 140), url: '/#oracion', tag: 'prayer' }, req.user.id);
+  } else {
+    broadcast({ type: 'prayers', by: req.user.id, review: status === 'pendiente' }, isPrayerAdmin);
+    pushTo(isPrayerAdmin, { title: status === 'pendiente' ? '🙏 Peticion por revisar' : '🔒 Peticion privada para pastores', body: short(text, 140), url: '/#oracion', tag: 'prayer-review' }, req.user.id);
+  }
   res.status(201).json({ ok: true, status });
 }));
 
@@ -691,10 +702,13 @@ app.put('/api/prayers/:id/answered', requireUser, h(async (req, res) => {
 app.put('/api/prayers/:id/status', requireUser, requirePerm('oracion'), h(async (req, res) => {
   const status = (req.body || {}).status;
   if (!['aprobada', 'privada'].includes(status)) throw new HttpError(400, 'Estado invalido.');
-  const p = await db.one('SELECT id FROM prayers WHERE id=?', [Number(req.params.id)]);
+  const p = await db.one('SELECT id, text, status, user_id FROM prayers WHERE id=?', [Number(req.params.id)]);
   if (!p) throw new HttpError(404, 'Peticion no encontrada.');
   await db.query('UPDATE prayers SET status=? WHERE id=?', [status, p.id]);
   broadcast({ type: 'prayers' });
+  if (status === 'aprobada' && p.status !== 'aprobada') {
+    pushTo(null, { title: '🙏 Peticion de oracion', body: short(p.text, 140), url: '/#oracion', tag: 'prayer' }, req.user.id);
+  }
   res.json({ ok: true });
 }));
 
@@ -734,6 +748,7 @@ app.post('/api/events', requireUser, requirePerm('eventos'), h(async (req, res) 
       [title, str(b.description, 2000), str(b.place, 160), kind, d, req.user.id]);
   }
   broadcast({ type: 'events', by: req.user.id });
+  pushTo(null, { title: '📅 Nuevo evento: ' + title, body: fmtWhen(start) + (b.place ? ' · ' + str(b.place, 160) : ''), url: '/#agenda', tag: 'event' }, req.user.id);
   res.status(201).json({ ok: true, created: repeat });
 }));
 
@@ -764,6 +779,7 @@ app.post('/api/sermons', requireUser, requirePerm('predicas'), h(async (req, res
   await db.query('INSERT INTO sermons (title, preacher, preached_on, bible_ref, youtube_id, notes, user_id) VALUES (?,?,?,?,?,?,?)',
     [title, str(b.preacher, 80), preachedOn, str(b.bible_ref, 80), yt, str(b.notes, 5000), req.user.id]);
   broadcast({ type: 'sermons', by: req.user.id });
+  pushTo(null, { title: '🎙️ Nueva predica', body: title + (b.preacher ? ' · ' + str(b.preacher, 80) : ''), url: '/#predicas', tag: 'sermon' }, req.user.id);
   res.status(201).json({ ok: true });
 }));
 
@@ -934,6 +950,10 @@ app.post('/api/channels/:id/messages', requireUser, h(async (req, res) => {
   const payload = { type: 'message', channel: ch.id, id: r.insertId, by: req.user.id, name: req.user.name, text: text || '📷 Foto' };
   const members = ch.kind === 'direct' ? dmMembers(ch.id) : null;
   broadcast(payload, members ? (u) => members.includes(u.id) : (u) => canSeeGroup(u, ch));
+  pushTo(members ? (u) => members.includes(u.id) : (u) => canSeeGroup(u, ch), {
+    title: ch.kind === 'group' ? req.user.name + ' · ' + ch.name : req.user.name,
+    body: short(text, 140) || '📷 Foto', url: '/#chat', tag: 'chat-' + ch.id, channel: ch.id
+  }, req.user.id);
   res.status(201).json({ id: r.insertId });
 }));
 
@@ -994,6 +1014,75 @@ function onlineIds() {
 function broadcastOnline() {
   broadcast({ type: 'online', ids: onlineIds() });
 }
+
+/* ------------------------------------------- notificaciones push (celular) */
+
+// Llegan aunque la app este cerrada. Las claves VAPID se crean solas la primera vez
+// y se guardan en la base (o se pueden fijar con VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY).
+let vapidPublic = '';
+async function setupPush() {
+  let pub = process.env.VAPID_PUBLIC_KEY || '';
+  let priv = process.env.VAPID_PRIVATE_KEY || '';
+  if (!pub || !priv) {
+    const a = await db.one("SELECT v FROM app_meta WHERE k='vapid_public'");
+    const b = await db.one("SELECT v FROM app_meta WHERE k='vapid_private'");
+    if (a && b) { pub = a.v; priv = b.v; } else {
+      const keys = webpush.generateVAPIDKeys();
+      pub = keys.publicKey; priv = keys.privateKey;
+      await db.query("INSERT INTO app_meta (k, v) VALUES ('vapid_public', ?)", [pub]);
+      await db.query("INSERT INTO app_meta (k, v) VALUES ('vapid_private', ?)", [priv]);
+    }
+  }
+  webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:admin@example.com', pub, priv);
+  vapidPublic = pub;
+}
+
+app.get('/api/push/key', requireUser, (req, res) => res.json({ key: vapidPublic }));
+
+app.post('/api/push/subscribe', requireUser, h(async (req, res) => {
+  const s = (req.body || {}).subscription || {};
+  const endpoint = String(s.endpoint || '');
+  const keys = s.keys || {};
+  if (!/^https:\/\//.test(endpoint) || endpoint.length > 2000 || !keys.p256dh || !keys.auth) throw new HttpError(400, 'Suscripcion invalida.');
+  const hash = crypto.createHash('sha256').update(endpoint).digest('hex');
+  await db.query('DELETE FROM push_subs WHERE endpoint_hash=?', [hash]);
+  await db.query('INSERT INTO push_subs (user_id, endpoint_hash, endpoint, p256dh, auth) VALUES (?,?,?,?,?)',
+    [req.user.id, hash, endpoint, str(keys.p256dh, 255), str(keys.auth, 255)]);
+  res.json({ ok: true });
+}));
+
+app.post('/api/push/unsubscribe', requireUser, h(async (req, res) => {
+  const endpoint = String((req.body || {}).endpoint || '');
+  const hash = crypto.createHash('sha256').update(endpoint).digest('hex');
+  await db.query('DELETE FROM push_subs WHERE endpoint_hash=? AND user_id=?', [hash, req.user.id]);
+  res.json({ ok: true });
+}));
+
+// Envia una notificacion a los miembros activos que cumplan "filter" (menos "except").
+// No bloquea la respuesta: los errores solo se anotan en el log.
+function pushTo(filter, payload, except) {
+  if (!vapidPublic) return;
+  (async () => {
+    const subs = await db.query(
+      "SELECT s.id, s.endpoint, s.p256dh, s.auth, u.id AS uid, u.role, u.perms, u.ministry FROM push_subs s JOIN users u ON u.id = s.user_id WHERE u.status = 'activo'"
+    );
+    const body = JSON.stringify(payload);
+    await Promise.all(subs.map(async (s) => {
+      const u = { id: s.uid, role: s.role, perms: s.perms, ministry: s.ministry };
+      if (u.id === except || (filter && !filter(u))) return;
+      try {
+        await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, body, { TTL: 86400 });
+      } catch (e) {
+        // 404/410: el celular ya no acepta notificaciones (se desinstalo o se revoco el permiso).
+        if (e.statusCode === 404 || e.statusCode === 410) await db.query('DELETE FROM push_subs WHERE id=?', [s.id]);
+        else console.error('[push]', e.statusCode || '', e.body || e.message);
+      }
+    }));
+  })().catch((e) => console.error('[push]', e.message));
+}
+const short = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+const TZ = process.env.TZ || 'America/Santiago';
+const fmtWhen = (d) => new Date(d).toLocaleString('es-CL', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 
 /* -------------------------------------------------------------- estatico */
 
@@ -1070,6 +1159,7 @@ async function initDb() {
     await db.query(stmt);
   }
   await migrateUsers();
+  await setupPush();
   const ch = await db.one('SELECT COUNT(*) AS n FROM channels');
   if (Number(ch.n) === 0) {
     await db.query(
