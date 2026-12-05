@@ -656,6 +656,81 @@ app.delete('/api/ministries/:name', requireUser, requirePerm('miembros'), h(asyn
   res.json({ ok: true });
 }));
 
+/* ------------------------------------------------------ plan de lectura */
+
+// El contenido de cada plan (que capitulos tocan cada dia) se calcula en el navegador;
+// aqui solo se guarda que plan sigue cada uno y que dias ya leyo.
+const READING_PLANS = { evangelios30: 30, salmos60: 60, nt90: 90, biblia365: 365 };
+
+app.get('/api/reading', requireUser, h(async (req, res) => {
+  const p = await db.one('SELECT plan, started_at FROM reading_plans WHERE user_id=?', [req.user.id]);
+  if (!p) return res.json({ plan: null });
+  const done = (await db.query('SELECT day FROM reading_done WHERE user_id=? ORDER BY day', [req.user.id])).map((r) => r.day);
+  res.json({ plan: p.plan, started_at: p.started_at, done });
+}));
+
+app.put('/api/reading', requireUser, h(async (req, res) => {
+  const plan = String((req.body || {}).plan || '');
+  if (!READING_PLANS[plan]) throw new HttpError(400, 'Plan invalido.');
+  await db.query('DELETE FROM reading_done WHERE user_id=?', [req.user.id]);
+  await db.query('DELETE FROM reading_plans WHERE user_id=?', [req.user.id]);
+  await db.query('INSERT INTO reading_plans (user_id, plan) VALUES (?,?)', [req.user.id, plan]);
+  res.json({ plan, done: [] });
+}));
+
+app.delete('/api/reading', requireUser, h(async (req, res) => {
+  await db.query('DELETE FROM reading_done WHERE user_id=?', [req.user.id]);
+  await db.query('DELETE FROM reading_plans WHERE user_id=?', [req.user.id]);
+  res.json({ ok: true });
+}));
+
+app.post('/api/reading/day', requireUser, h(async (req, res) => {
+  const p = await db.one('SELECT plan FROM reading_plans WHERE user_id=?', [req.user.id]);
+  if (!p) throw new HttpError(400, 'Primero elige un plan de lectura.');
+  const day = Number((req.body || {}).day);
+  if (!Number.isInteger(day) || day < 1 || day > READING_PLANS[p.plan]) throw new HttpError(400, 'Dia invalido.');
+  if ((req.body || {}).done) await db.query('INSERT IGNORE INTO reading_done (user_id, day) VALUES (?,?)', [req.user.id, day]);
+  else await db.query('DELETE FROM reading_done WHERE user_id=? AND day=?', [req.user.id, day]);
+  res.json({ ok: true });
+}));
+
+/* ---------------------------------------------------------- devocionales */
+
+// Un devocional por dia, escrito por los pastores (permiso "predicas").
+const todayStr = () => new Date().toLocaleDateString('en-CA', { timeZone: TZ });
+const devoOut = (d) => d && { id: d.id, day: d.day, title: d.title, verse_ref: d.verse_ref, text: d.text, author: d.author || '' };
+
+app.get('/api/devotionals/today', requireUser, h(async (req, res) => {
+  const d = await db.one('SELECT d.*, u.name AS author FROM devotionals d LEFT JOIN users u ON u.id = d.user_id WHERE d.day = ?', [todayStr()]);
+  res.json(devoOut(d) || null);
+}));
+
+app.get('/api/devotionals', requireUser, requirePerm('predicas'), h(async (req, res) => {
+  const rows = await db.query('SELECT d.*, u.name AS author FROM devotionals d LEFT JOIN users u ON u.id = d.user_id WHERE d.day >= ? ORDER BY d.day LIMIT 120',
+    [new Date(Date.now() - 7 * 86400000).toLocaleDateString('en-CA', { timeZone: TZ })]);
+  res.json({ today: todayStr(), items: rows.map(devoOut) });
+}));
+
+app.post('/api/devotionals', requireUser, requirePerm('predicas'), h(async (req, res) => {
+  const b = req.body || {};
+  const day = str(b.day, 10);
+  const title = str(b.title, 160);
+  const text = str(b.text, 8000);
+  if (!validDate(day)) throw new HttpError(400, 'Elige la fecha.');
+  if (title.length < 3) throw new HttpError(400, 'Escribe el titulo.');
+  if (text.length < 10) throw new HttpError(400, 'Escribe la reflexion.');
+  if (await db.one('SELECT id FROM devotionals WHERE day=?', [day])) throw new HttpError(409, 'Ya hay un devocional para ese dia.');
+  await db.query('INSERT INTO devotionals (day, title, verse_ref, text, user_id) VALUES (?,?,?,?,?)', [day, title, str(b.verse_ref, 80), text, req.user.id]);
+  broadcast({ type: 'devotional' });
+  res.status(201).json({ ok: true });
+}));
+
+app.delete('/api/devotionals/:id', requireUser, requirePerm('predicas'), h(async (req, res) => {
+  await db.query('DELETE FROM devotionals WHERE id=?', [Number(req.params.id)]);
+  broadcast({ type: 'devotional' });
+  res.json({ ok: true });
+}));
+
 /* -------------------------------------------------------------- prayers */
 
 /* Estados de una peticion:

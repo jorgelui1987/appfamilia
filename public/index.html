@@ -32,6 +32,7 @@
 <script src="/js/sermons.js" defer></script>
 <script src="/js/members.js" defer></script>
 <script src="/js/bible.js" defer></script>
+<script src="/js/devotional.js" defer></script>
 <script src="/js/main.js" defer></script>
 </head>
 <body class="bg-slate-100 text-slate-800 font-sans antialiased">
@@ -131,6 +132,8 @@
     <section id="view-inicio" class="view grid lg:grid-cols-3 gap-6">
       <aside class="space-y-4 lg:order-2 min-w-0">
         <div id="verse-card" class="rounded-2xl p-5 text-white bg-gradient-to-br from-blue-900 to-indigo-800 shadow"></div>
+        <div id="devotional-card" class="card p-5 hidden"></div>
+        <div id="home-reading" class="card p-5 hidden"></div>
         <div class="card p-5">
           <div class="flex items-center justify-between mb-3">
             <h2 class="font-bold"><i class="fa-solid fa-calendar-check text-amber-500 mr-1"></i>Proximamente</h2>
@@ -203,6 +206,7 @@
 
     <!-- BIBLIA -->
     <section id="view-biblia" class="view hidden space-y-4 max-w-3xl mx-auto">
+      <div id="reading-card" class="card p-4"></div>
       <div class="card p-3 sm:p-4 flex flex-wrap gap-2 items-center sticky top-16 z-10">
         <div class="flex gap-2 flex-1 min-w-[14rem]">
           <select id="bible-book" class="field flex-1 min-w-0" aria-label="Libro"></select>

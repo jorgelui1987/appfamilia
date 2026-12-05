@@ -96,6 +96,8 @@ App.main = (function () {
     App.prayers.load();
     App.sermons.load();
     App.home.load();
+    App.devotional.load();
+    App.bible.loadPlan();
     await Promise.all([App.members.loadMinistries(), App.members.load(), App.agenda.load(), App.chat.loadChannels()]);
     connect();
     renderPushBanner();
@@ -122,6 +124,7 @@ App.main = (function () {
         case 'sermons': if (!mine) App.sermons.load(); break;
         case 'members': App.members.load(); break;
         case 'ministries': App.members.loadMinistries(); break;
+        case 'devotional': App.devotional.load(); break;
         case 'me': refreshMe(); break;
         case 'pending':
           App.members.load();
@@ -242,6 +245,7 @@ App.main = (function () {
     App.sermons.init();
     App.members.init();
     App.bible.init();
+    App.devotional.init();
     setupPwa();
 
     $$('[data-tab]').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
