@@ -11,6 +11,12 @@ body { min-height: 100dvh; }
   width: 100%; padding: .6rem .8rem; border: 1px solid #cbd5e1; border-radius: .75rem;
   background: #fff; font-size: .875rem; color: #0f172a;
 }
+/* iPhone hace zoom al tocar campos con letra menor a 16px: en celular se usan 16px. */
+@media (max-width: 767px) {
+  .field, input, select, textarea { font-size: 16px; }
+}
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { overflow-x: clip; }
 .field:focus { outline: none; border-color: #1e3a8a; box-shadow: 0 0 0 3px rgb(30 58 138 / .15); }
 textarea.field { resize: vertical; }
 .field-label { display: block; font-size: .75rem; font-weight: 700; color: #475569; margin-bottom: .25rem; }
